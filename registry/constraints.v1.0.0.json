@@ -1,0 +1,465 @@
+{
+  "registry_version": "1.0.0",
+  "constraints": [
+    {
+      "name": "INEQUALITY",
+      "params": {
+        "low": {"type": "string", "description": "Column name for lower bound"},
+        "high": {"type": "string", "description": "Column name for upper bound"},
+        "strict": {"type": "boolean", "description": "Use strict inequality (<)", "default": false}
+      },
+      "mode": "SDV",
+      "stage": 2,
+      "description": "Enforce low <= high (or strict <)"
+    },
+    {
+      "name": "RANGE_CONST",
+      "params": {
+        "column": {"type": "string", "description": "Column name"},
+        "min": {"type": ["number", "string"], "description": "Minimum value"},
+        "max": {"type": ["number", "string"], "description": "Maximum value"}
+      },
+      "mode": "SDV",
+      "stage": 1,
+      "description": "Enforce min <= column <= max with constants"
+    },
+    {
+      "name": "UNIQUE",
+      "params": {
+        "column": {"type": "string", "description": "Column name"}
+      },
+      "mode": "SDV",
+      "stage": 6,
+      "description": "Enforce column values are globally unique"
+    },
+    {
+      "name": "UNIQUE_COMBINATIONS",
+      "params": {
+        "columns": {"type": "array", "items": {"type": "string"}, "description": "Column names"}
+      },
+      "mode": "SDV",
+      "stage": 6,
+      "description": "Enforce tuple across columns is globally unique"
+    },
+    {
+      "name": "FIXED_COMBINATIONS",
+      "params": {
+        "columns": {"type": "array", "items": {"type": "string"}, "description": "Column names"}
+      },
+      "mode": "SDV",
+      "stage": 5,
+      "description": "Only allow value combinations seen in training"
+    },
+    {
+      "name": "FIXED_INCREMENTS",
+      "params": {
+        "column": {"type": "string", "description": "Column name"},
+        "increment": {"type": "number", "description": "Increment value"}
+      },
+      "mode": "SDV",
+      "stage": 7,
+      "description": "Values must be multiples of increment"
+    },
+    {
+      "name": "ONE_HOT_ENCODING",
+      "params": {
+        "columns": {"type": "array", "items": {"type": "string"}, "description": "Column names"},
+        "exactly_one": {"type": "boolean", "description": "Exactly one true value", "default": true}
+      },
+      "mode": "SDV",
+      "stage": 4,
+      "description": "Binary columns form a one-hot group"
+    },
+    {
+      "name": "VALUE_IN_SET",
+      "params": {
+        "column": {"type": "string", "description": "Column name"},
+        "values": {"type": "array", "description": "Allowed values"}
+      },
+      "mode": "CUSTOM",
+      "stage": 1,
+      "description": "Column value must be in allowed set"
+    },
+    {
+      "name": "NOT_NULL",
+      "params": {
+        "column": {"type": "string", "description": "Column name"}
+      },
+      "mode": "CUSTOM",
+      "stage": 1,
+      "description": "Column must be non-null"
+    },
+    {
+      "name": "CHAINED_INEQUALITY",
+      "params": {
+        "columns": {"type": "array", "items": {"type": "string"}, "description": "Column names in order"},
+        "strict": {"type": "boolean", "description": "Use strict inequality", "default": false}
+      },
+      "mode": "CUSTOM",
+      "stage": 2,
+      "description": "Ordered chain across columns (t0 < t1 < t2)"
+    },
+    {
+      "name": "COMPOSITE_KEY",
+      "params": {
+        "columns": {"type": "array", "items": {"type": "string"}, "description": "Column names"}
+      },
+      "mode": "ALIAS",
+      "stage": 6,
+      "description": "Multi-column primary key uniqueness (alias for UNIQUE_COMBINATIONS)"
+    },
+    {
+      "name": "FIXED_NULL_COMBINATIONS",
+      "params": {
+        "columns": {"type": "array", "items": {"type": "string"}, "description": "Column names"},
+        "allowed_patterns": {"type": "array", "items": {"type": "string"}, "description": "Allowed null patterns", "default": null}
+      },
+      "mode": "CUSTOM",
+      "stage": 5,
+      "description": "Nullness pattern coupling"
+    },
+    {
+      "name": "MIXED_SCALES",
+      "params": {
+        "selector": {"type": "string", "description": "Selector column name"},
+        "target": {"type": "string", "description": "Target column name"},
+        "scales": {"type": "object", "description": "Category to range mapping"},
+        "default": {"type": "object", "properties": {"min": {"type": "number"}, "max": {"type": "number"}}, "default": null}
+      },
+      "mode": "CUSTOM",
+      "stage": 3,
+      "description": "Category determines numeric range of target"
+    },
+    {
+      "name": "SELF_REFERENTIAL_HIERARCHY",
+      "params": {
+        "id_column": {"type": "string", "description": "ID column name"},
+        "ref_column": {"type": "string", "description": "Reference column name"},
+        "allow_null_root": {"type": "boolean", "description": "Allow null root", "default": true}
+      },
+      "mode": "CUSTOM",
+      "stage": 8,
+      "description": "Reference column must reference existing ID value"
+    },
+    {
+      "name": "GROUP_CARDINALITY",
+      "params": {
+        "groupby": {"type": "array", "items": {"type": "string"}, "description": "Group by columns"},
+        "count": {"type": "integer", "description": "Exact row count per group"}
+      },
+      "mode": "CUSTOM",
+      "stage": 6,
+      "description": "Exactly count rows per group"
+    },
+    {
+      "name": "GROUP_DISTINCT",
+      "params": {
+        "groupby": {"type": "array", "items": {"type": "string"}, "description": "Group by columns"},
+        "columns": {"type": "array", "items": {"type": "string"}, "description": "Columns that must be distinct"}
+      },
+      "mode": "CUSTOM",
+      "stage": 6,
+      "description": "Within group, listed columns are all distinct"
+    },
+    {
+      "name": "GROUP_EXISTS_IN_SET",
+      "params": {
+        "groupby": {"type": "array", "items": {"type": "string"}, "description": "Group by columns"},
+        "column": {"type": "string", "description": "Column name"},
+        "values": {"type": "array", "description": "Required values"}
+      },
+      "mode": "CUSTOM",
+      "stage": 6,
+      "description": "Each group contains at least one row with column in values"
+    },
+    {
+      "name": "GROUP_SUM_EQUALS",
+      "params": {
+        "groupby": {"type": "array", "items": {"type": "string"}, "description": "Group by columns"},
+        "sum_column": {"type": "string", "description": "Column to sum"},
+        "target_column": {"type": "string", "description": "Target column"},
+        "tolerance": {"type": "number", "description": "Tolerance for equality"}
+      },
+      "mode": "CUSTOM",
+      "stage": 6,
+      "description": "Per-group sum equals group target within tolerance"
+    },
+    {
+      "name": "GROUP_ALL_DIFFERENT",
+      "params": {
+        "groupby": {"type": "array", "items": {"type": "string"}, "description": "Group by columns"},
+        "columns": {"type": "array", "items": {"type": "string"}, "description": "Columns that must differ"}
+      },
+      "mode": "CUSTOM",
+      "stage": 6,
+      "description": "All rows in group differ across listed columns"
+    },
+    {
+      "name": "GROUP_PAIRWISE_OPPOSITE",
+      "params": {
+        "groupby": {"type": "array", "items": {"type": "string"}, "description": "Group by columns"},
+        "column": {"type": "string", "description": "Column name"}
+      },
+      "mode": "CUSTOM",
+      "stage": 6,
+      "description": "Within group, column values form complementary pairs"
+    },
+    {
+      "name": "GROUP_QUOTA",
+      "params": {
+        "groupby": {"type": "array", "items": {"type": "string"}, "description": "Group by columns"},
+        "column": {"type": "string", "description": "Column name"},
+        "min_counts": {"type": "object", "description": "Minimum counts per category", "default": null},
+        "max_counts": {"type": "object", "description": "Maximum counts per category", "default": null}
+      },
+      "mode": "CUSTOM",
+      "stage": 6,
+      "description": "Per-group category min/max counts"
+    },
+    {
+      "name": "AT_LEAST_ONE_TRUE",
+      "params": {
+        "columns": {"type": "array", "items": {"type": "string"}, "description": "Column names"}
+      },
+      "mode": "CUSTOM",
+      "stage": 4,
+      "description": "Row-sum >= 1 for binary columns"
+    },
+    {
+      "name": "AT_MOST_ONE_TRUE",
+      "params": {
+        "columns": {"type": "array", "items": {"type": "string"}, "description": "Column names"}
+      },
+      "mode": "CUSTOM",
+      "stage": 4,
+      "description": "Row-sum <= 1 for binary columns (mutual exclusivity)"
+    },
+    {
+      "name": "CO_OCCURRENCE",
+      "params": {
+        "if": {"type": "object", "properties": {"column": {"type": "string"}, "op": {"type": "string"}, "value": {}}, "description": "If condition"},
+        "then": {"type": "object", "properties": {"column": {"type": "string"}, "op": {"type": "string"}, "value": {}}, "description": "Then condition"}
+      },
+      "mode": "CUSTOM",
+      "stage": 3,
+      "description": "IF predicate A THEN predicate B (row-level implication)"
+    },
+    {
+      "name": "RANGE_BETWEEN_COLS",
+      "params": {
+        "low": {"type": "string", "description": "Low column name"},
+        "mid": {"type": "string", "description": "Mid column name"},
+        "high": {"type": "string", "description": "High column name"},
+        "strict": {"type": "boolean", "description": "Use strict inequality", "default": false}
+      },
+      "mode": "ALIAS",
+      "stage": 2,
+      "description": "low <= mid <= high (alias for two INEQUALITY blocks)"
+    },
+    {
+      "name": "RATIO_BOUND",
+      "params": {
+        "numerator": {"type": "string", "description": "Numerator column"},
+        "denominator": {"type": "string", "description": "Denominator column"},
+        "min": {"type": "number", "description": "Minimum ratio"},
+        "max": {"type": "number", "description": "Maximum ratio"}
+      },
+      "mode": "CUSTOM",
+      "stage": 2,
+      "description": "min <= numerator/denominator <= max"
+    },
+    {
+      "name": "DIFFERENCE_BOUND",
+      "params": {
+        "a": {"type": "string", "description": "Column A"},
+        "b": {"type": "string", "description": "Column B"},
+        "min": {"type": "number", "description": "Minimum difference"},
+        "max": {"type": "number", "description": "Maximum difference"}
+      },
+      "mode": "CUSTOM",
+      "stage": 2,
+      "description": "min <= a - b <= max"
+    },
+    {
+      "name": "TIME_GAP_RANGE",
+      "params": {
+        "start": {"type": "string", "description": "Start date column"},
+        "end": {"type": "string", "description": "End date column"},
+        "min_days": {"type": "integer", "description": "Minimum days"},
+        "max_days": {"type": "integer", "description": "Maximum days"}
+      },
+      "mode": "CUSTOM",
+      "stage": 2,
+      "description": "min_days <= end - start <= max_days"
+    },
+    {
+      "name": "MONOTONIC_WITHIN_GROUP",
+      "params": {
+        "groupby": {"type": "array", "items": {"type": "string"}, "description": "Group by columns"},
+        "order_by": {"type": "string", "description": "Order by column"},
+        "column": {"type": "string", "description": "Column to check monotonicity"},
+        "direction": {"type": "string", "enum": ["nondecreasing", "nonincreasing"], "description": "Monotonic direction"}
+      },
+      "mode": "CUSTOM",
+      "stage": 6,
+      "description": "Column is monotonic within group"
+    },
+    {
+      "name": "LAG_RELATION_WITHIN_GROUP",
+      "params": {
+        "groupby": {"type": "array", "items": {"type": "string"}, "description": "Group by columns"},
+        "order_by": {"type": "string", "description": "Order by column"},
+        "column": {"type": "string", "description": "Column name"},
+        "relation": {"type": "string", "enum": ["diff", "ratio", "sign"], "description": "Relation type"},
+        "bounds": {"type": "object", "description": "Bounds for relation"}
+      },
+      "mode": "CUSTOM",
+      "stage": 6,
+      "description": "Relation to previous row in group"
+    },
+    {
+      "name": "VALUE_NOT_IN_SET",
+      "params": {
+        "column": {"type": "string", "description": "Column name"},
+        "values": {"type": "array", "description": "Disallowed values"}
+      },
+      "mode": "CUSTOM",
+      "stage": 1,
+      "description": "Disallow listed values (blacklist)"
+    },
+    {
+      "name": "CATEGORY_MAP",
+      "params": {
+        "driver": {"type": "string", "description": "Driver column"},
+        "map": {"type": "object", "description": "Driver value to target mapping"}
+      },
+      "mode": "CUSTOM",
+      "stage": 3,
+      "description": "Driver category limits allowed target categories"
+    },
+    {
+      "name": "REGEX_MATCH",
+      "params": {
+        "column": {"type": "string", "description": "Column name"},
+        "pattern": {"type": "string", "description": "Regex pattern"}
+      },
+      "mode": "CUSTOM",
+      "stage": 1,
+      "description": "String must match regex pattern"
+    },
+    {
+      "name": "LENGTH_PATTERN",
+      "params": {
+        "column": {"type": "string", "description": "Column name"},
+        "length": {"type": "integer", "description": "Required length"},
+        "prefix": {"type": "string", "description": "Required prefix", "default": null},
+        "suffix": {"type": "string", "description": "Required suffix", "default": null}
+      },
+      "mode": "CUSTOM",
+      "stage": 1,
+      "description": "String length and optional prefix/suffix"
+    },
+    {
+      "name": "CHECKSUM_LUHN",
+      "params": {
+        "column": {"type": "string", "description": "Column name"}
+      },
+      "mode": "CUSTOM",
+      "stage": 1,
+      "description": "Column must pass Luhn checksum"
+    },
+    {
+      "name": "SIGN_CONSTRAINT",
+      "params": {
+        "column": {"type": "string", "description": "Column name"},
+        "sign": {"type": "string", "enum": ["nonneg", "nonpos", "pos"], "description": "Sign constraint"}
+      },
+      "mode": "CUSTOM",
+      "stage": 1,
+      "description": "Values must satisfy sign constraint"
+    },
+    {
+      "name": "PRECISION_STEP",
+      "params": {
+        "column": {"type": "string", "description": "Column name"},
+        "decimals": {"type": "integer", "description": "Decimal precision limit", "default": null},
+        "step": {"type": "number", "description": "Step size", "default": null}
+      },
+      "mode": "CUSTOM",
+      "stage": 7,
+      "description": "Decimal precision limit or step size"
+    },
+    {
+      "name": "GLOBAL_PROPORTION_HARD",
+      "params": {
+        "column": {"type": "string", "description": "Column name"},
+        "proportions": {"type": "object", "description": "Category proportions"},
+        "tolerance": {"type": "number", "description": "Tolerance"}
+      },
+      "mode": "CUSTOM",
+      "stage": 9,
+      "description": "Force global category proportions within tolerance"
+    },
+    {
+      "name": "COVERAGE_REQUIRED",
+      "params": {
+        "column": {"type": "string", "description": "Column name"},
+        "min_count": {"type": "integer", "description": "Minimum count", "default": null},
+        "min_counts": {"type": "object", "description": "Per-value minimum counts", "default": null}
+      },
+      "mode": "CUSTOM",
+      "stage": 9,
+      "description": "Ensure each category appears minimum times"
+    },
+    {
+      "name": "FOREIGN_KEY_IN_SET",
+      "params": {
+        "column": {"type": "string", "description": "Column name"},
+        "values": {"type": "array", "description": "Allowed values"}
+      },
+      "mode": "CUSTOM",
+      "stage": 5,
+      "description": "Column values must belong to provided list"
+    },
+    {
+      "name": "HIERARCHY_DEPTH_CAP",
+      "params": {
+        "id_column": {"type": "string", "description": "ID column name"},
+        "ref_column": {"type": "string", "description": "Reference column name"},
+        "max_depth": {"type": "integer", "description": "Maximum depth"}
+      },
+      "mode": "CUSTOM",
+      "stage": 8,
+      "description": "Limit self-referential chain depth"
+    },
+    {
+      "name": "ROW_FILTER_INCLUDE",
+      "params": {
+        "predicate": {"type": "array", "items": {"type": "object"}, "description": "Filter predicates"}
+      },
+      "mode": "CUSTOM",
+      "stage": 1,
+      "description": "Keep only rows matching predicate"
+    },
+    {
+      "name": "DUPLICATE_POLICY",
+      "params": {
+        "subset": {"type": "array", "items": {"type": "string"}, "description": "Column subset"},
+        "max_dup": {"type": "integer", "description": "Maximum duplicates allowed"}
+      },
+      "mode": "CUSTOM",
+      "stage": 10,
+      "description": "Forbid duplicates or limit duplicates per key subset"
+    },
+    {
+      "name": "UNSUPPORTED",
+      "params": {
+        "reason": {"type": "string", "description": "Reason for not supporting"},
+        "closest_approx": {"type": "string", "description": "Closest approximation", "default": null}
+      },
+      "mode": "DIAGNOSTIC",
+      "stage": null,
+      "description": "Marker for unsupported rules"
+    }
+  ]
+}

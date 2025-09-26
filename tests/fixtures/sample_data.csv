@@ -1,0 +1,6 @@
+customer_id,age,email,phone,balance,account_type,signup_date,is_active
+C001,25,john.smith@email.com,555-0123,1500.50,checking,2023-01-15,true
+C002,34,jane.doe@gmail.com,555-0124,2300.75,savings,2023-02-20,true
+C003,45,bob.wilson@company.com,555-0125,890.25,checking,2023-01-10,false
+C004,29,alice.brown@email.com,555-0126,3200.00,premium,2023-03-05,true
+C005,38,charlie.davis@test.com,555-0127,750.80,savings,2023-02-28,true

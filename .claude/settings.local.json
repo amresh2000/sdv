@@ -1,0 +1,19 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git --version)",
+      "Bash(node:*)",
+      "Bash(npm --version)",
+      "mcp__sequential-thinking__sequentialthinking",
+      "Bash(python3:*)",
+      "Bash(source:*)",
+      "Bash(pip install:*)",
+      "Bash(sdv-pipeline check:*)",
+      "Bash(sdv-pipeline profile:*)",
+      "Bash(sdv-pipeline:*)",
+      "Bash(python:*)"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}

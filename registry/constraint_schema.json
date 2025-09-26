@@ -1,0 +1,41 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Constraint Registry Schema",
+  "type": "object",
+  "required": ["registry_version", "constraints"],
+  "properties": {
+    "registry_version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "constraints": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "params", "mode", "description"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object"
+          },
+          "mode": {
+            "type": "string",
+            "enum": ["SDV", "CUSTOM", "ALIAS", "DIAGNOSTIC"]
+          },
+          "stage": {
+            "type": ["integer", "null"],
+            "minimum": 1,
+            "maximum": 10
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}
