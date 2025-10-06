@@ -61,7 +61,25 @@ class ConstraintRegistry:
             except ValidationError as e:
                 raise ValueError(f"Registry validation failed: {e.message}")
 
+            # Convert mode to implementation for backward compatibility
+            self._convert_mode_to_implementation()
+
         return self._registry_data
+
+    def _convert_mode_to_implementation(self):
+        """Convert mode field to implementation field for backward compatibility."""
+        mode_to_implementation = {
+            "SDV": "sdv_builtin",
+            "CUSTOM": "postprocessor",
+            "ALIAS": "alias",
+            "DIAGNOSTIC": "diagnostic"
+        }
+
+        for constraint in self._registry_data["constraints"]:
+            if "mode" in constraint and "implementation" not in constraint:
+                constraint["implementation"] = mode_to_implementation.get(
+                    constraint["mode"], "postprocessor"
+                )
 
     def get_version(self) -> str:
         """Get registry version."""
@@ -142,3 +160,20 @@ class ConstraintRegistry:
                 stages[stage].append(constraint)
 
         return stages
+
+    def get_constraints_by_implementation(self) -> Dict[str, List[Dict[str, Any]]]:
+        """Get constraints grouped by implementation type.
+
+        Returns:
+            Dictionary mapping implementation type to list of constraints
+        """
+        constraints = self.get_all_constraints()
+        implementations = {}
+
+        for constraint in constraints:
+            impl_type = constraint.get("implementation", "unknown")
+            if impl_type not in implementations:
+                implementations[impl_type] = []
+            implementations[impl_type].append(constraint)
+
+        return implementations

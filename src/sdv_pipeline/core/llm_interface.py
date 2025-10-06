@@ -18,7 +18,8 @@ class BedrockLLMInterface:
         self,
         region: str = "us-east-1",
         model_id: str = "anthropic.claude-3-5-sonnet-20240620-v1:0",
-        max_samples_per_col: int = 5
+        max_samples_per_col: int = 5,
+        interactive: bool = False
     ):
         """Initialize Bedrock interface.
 
@@ -30,6 +31,7 @@ class BedrockLLMInterface:
         self.region = region
         self.model_id = model_id
         self.max_samples_per_col = max_samples_per_col
+        self.interactive = interactive
 
         try:
             self.bedrock_client = boto3.client("bedrock-runtime", region_name=region)
@@ -347,6 +349,16 @@ Be concise, correct, and schema-valid.
 
         # First attempt
         response = self._call_bedrock(prompt)
+
+        # Save raw response for debugging
+        if hasattr(self, '_save_raw_response') and self._save_raw_response:
+            import datetime
+            timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+            with open(f"artifacts/llm_raw_response_{timestamp}.txt", 'w') as f:
+                f.write("=== PROMPT ===\n")
+                f.write(prompt)
+                f.write("\n\n=== LLM RESPONSE ===\n")
+                f.write(response)
 
         try:
             enhanced_metadata_dict, constraint_spec_dict = self._parse_response(response)

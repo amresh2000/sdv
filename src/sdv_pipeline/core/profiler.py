@@ -103,7 +103,21 @@ class DataProfiler:
             if len(sample_values) > 0:
                 # Try parsing as datetime
                 try:
-                    pd.to_datetime(sample_values, errors='raise')
+                    # Try common date formats first to avoid warnings
+                    common_formats = ['%Y-%m-%d', '%d/%m/%Y', '%m/%d/%Y', '%Y-%m-%d %H:%M:%S']
+
+                    for fmt in common_formats:
+                        try:
+                            pd.to_datetime(sample_values, format=fmt, errors='raise')
+                            return "datetime"
+                        except:
+                            continue
+
+                    # Fallback to auto-detection (suppress warnings)
+                    import warnings
+                    with warnings.catch_warnings():
+                        warnings.simplefilter("ignore")
+                        pd.to_datetime(sample_values, errors='raise')
                     return "datetime"
                 except:
                     pass

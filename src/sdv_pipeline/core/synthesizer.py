@@ -1,6 +1,5 @@
 """SDV synthesizer with GaussianCopula and OneHot fallback."""
 
-import logging
 import warnings
 from typing import Dict, List, Any, Optional, Tuple
 import pandas as pd
@@ -9,11 +8,14 @@ import numpy as np
 try:
     from sdv.single_table import GaussianCopulaSynthesizer
     from sdv.metadata import SingleTableMetadata
+    from sdv.constraints import Inequality, ScalarRange, Unique, FixedCombinations
 except ImportError:
     raise ImportError("SDV is required but not installed")
 
 from ..models.metadata import EnhancedMetadata
 from ..models.profile import DataProfile
+from .logging_config import get_logger, BankingLogEvents, log_banking_event
+from .error_recovery import with_recovery, BANKING_RECOVERY_STRATEGIES, DataIntegrityChecker
 
 
 class OneHotFallback:
@@ -22,7 +24,7 @@ class OneHotFallback:
     def __init__(self):
         """Initialize OneHot fallback."""
         self.onehot_mappings = {}
-        self.logger = logging.getLogger(__name__)
+        self.logger = get_logger(__name__)
 
     def detect_onehot_groups(self, df: pd.DataFrame, constraint_columns: List[List[str]]) -> Dict[str, List[str]]:
         """Detect OneHot constraint groups in data.
@@ -137,17 +139,20 @@ class OneHotFallback:
 class SDVSynthesizer:
     """SDV synthesizer with GaussianCopula and constraint support."""
 
-    def __init__(self, seed: int = 42):
+    def __init__(self, seed: int = 42, model_type: str = "gaussian"):
         """Initialize synthesizer.
 
         Args:
             seed: Random seed for reproducibility
+            model_type: Type of synthesis model (gaussian, ctgan)
         """
         self.seed = seed
+        self.model_type = model_type
         self.model = None
         self.metadata = None
         self.onehot_fallback = OneHotFallback()
-        self.logger = logging.getLogger(__name__)
+        self.logger = get_logger(__name__)
+        self.integrity_checker = DataIntegrityChecker()
 
         # Set random seeds
         np.random.seed(seed)
@@ -201,34 +206,103 @@ class SDVSynthesizer:
         except ImportError:
             return False
 
-    def _apply_sdv_constraints(self, constraints: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Filter and apply SDV constraints, handling OneHot fallback.
+    def _create_constraint_instance(self, constraint_dict: Dict[str, Any]) -> Any:
+        """Create SDV constraint instance from dictionary specification.
+
+        Args:
+            constraint_dict: Dictionary with constraint_class and constraint_parameters
+
+        Returns:
+            SDV constraint instance
+
+        Raises:
+            ValueError: If constraint type is not supported
+        """
+        constraint_class = constraint_dict.get("constraint_class")
+        params = constraint_dict.get("constraint_parameters", {})
+
+        try:
+            if constraint_class == "Inequality":
+                return Inequality(
+                    low_column_name=params["low_column_name"],
+                    high_column_name=params["high_column_name"],
+                    strict_boundaries=params.get("strict_boundaries", False)
+                )
+
+            elif constraint_class == "ScalarRange":
+                return ScalarRange(
+                    column_name=params["column_name"],
+                    low_value=params["low_value"],
+                    high_value=params["high_value"],
+                    strict_boundaries=params.get("strict_boundaries", False)
+                )
+
+            elif constraint_class == "Unique":
+                return Unique(
+                    column_names=params["column_names"]
+                )
+
+            elif constraint_class == "FixedCombinations":
+                return FixedCombinations(
+                    column_names=params["column_names"]
+                )
+
+            elif constraint_class == "OneHotEncoding":
+                # Handle OneHotEncoding import dynamically
+                from sdv.constraints import OneHotEncoding
+                return OneHotEncoding(
+                    column_names=params["column_names"]
+                )
+
+            else:
+                raise ValueError(f"Unsupported constraint class: {constraint_class}")
+
+        except Exception as e:
+            self.logger.error(f"Failed to create {constraint_class} constraint: {str(e)}")
+            raise ValueError(f"Failed to instantiate {constraint_class}: {str(e)}")
+
+    def _apply_sdv_constraints(self, constraints: List[Dict[str, Any]]) -> List[Any]:
+        """Filter and instantiate SDV constraints, handling OneHot fallback.
 
         Args:
             constraints: List of SDV constraint dictionaries
 
         Returns:
-            List of applicable SDV constraints
+            List of SDV constraint instances
         """
-        applicable_constraints = []
+        constraint_instances = []
         onehot_groups = []
 
         onehot_supported = self._check_onehot_constraint_support()
 
-        for constraint in constraints:
-            constraint_class = constraint.get("constraint_class")
+        for constraint_dict in constraints:
+            constraint_class = constraint_dict.get("constraint_class")
 
             if constraint_class == "OneHotEncoding":
                 if onehot_supported:
-                    applicable_constraints.append(constraint)
-                    self.logger.info("Using SDV OneHotEncoding constraint")
+                    try:
+                        instance = self._create_constraint_instance(constraint_dict)
+                        constraint_instances.append(instance)
+                        self.logger.info("Created SDV OneHotEncoding constraint instance")
+                    except Exception as e:
+                        self.logger.warning(f"Failed to create OneHotEncoding constraint: {str(e)}")
+                        # Fall back to manual handling
+                        columns = constraint_dict["constraint_parameters"]["column_names"]
+                        onehot_groups.append(columns)
+                        self.logger.info(f"Using OneHot fallback for {columns}")
                 else:
                     # Store for fallback
-                    columns = constraint["constraint_parameters"]["column_names"]
+                    columns = constraint_dict["constraint_parameters"]["column_names"]
                     onehot_groups.append(columns)
                     self.logger.info(f"SDV OneHotEncoding not available, using fallback for {columns}")
             else:
-                applicable_constraints.append(constraint)
+                try:
+                    instance = self._create_constraint_instance(constraint_dict)
+                    constraint_instances.append(instance)
+                    self.logger.info(f"Created SDV {constraint_class} constraint instance")
+                except Exception as e:
+                    self.logger.error(f"Failed to create {constraint_class} constraint: {str(e)}")
+                    # Don't add to instances, but don't fail the entire pipeline
 
         # Set up OneHot fallback if needed
         if onehot_groups:
@@ -236,17 +310,36 @@ class SDVSynthesizer:
                 synthetic_col_name = f"_onehot_group_{i}"
                 self.onehot_fallback.onehot_mappings[synthetic_col_name] = group
 
-        return applicable_constraints
+        return constraint_instances
 
-    def train(self, df: pd.DataFrame, enhanced_metadata: EnhancedMetadata, sdv_constraints: List[Dict[str, Any]]) -> None:
-        """Train the SDV model.
+    @with_recovery(
+        operation_name="sdv_model_training",
+        strategy=BANKING_RECOVERY_STRATEGIES["model_training"],
+        context={"operation_name": "model_training"}
+    )
+    def train(self, df: pd.DataFrame, enhanced_metadata: EnhancedMetadata, sdv_constraints: List[Dict[str, Any]], programmable_constraints: List[Any] = None) -> None:
+        """Train the SDV model with error recovery.
 
         Args:
             df: Training data
             enhanced_metadata: Enhanced metadata
             sdv_constraints: List of SDV constraints
+            programmable_constraints: List of programmable constraint instances
         """
-        self.logger.info("Starting SDV model training...")
+        correlation_id = self.logger.new_correlation_id()
+
+        log_banking_event(
+            self.logger,
+            BankingLogEvents.DATA_GENERATION_START,
+            "Starting SDV model training",
+            data_shape=df.shape,
+            sdv_constraints_count=len(sdv_constraints),
+            programmable_constraints_count=len(programmable_constraints) if programmable_constraints else 0,
+            correlation_id=correlation_id
+        )
+
+        # Validate input data integrity
+        self.integrity_checker.validate_dataframe(df, "sdv_training_input")
 
         # Apply OneHot fallback preprocessing
         training_df, onehot_mappings = self.onehot_fallback.collapse_onehot_for_training(df)
@@ -259,27 +352,47 @@ class SDVSynthesizer:
         # Apply enhanced metadata
         metadata = self._apply_enhanced_metadata(metadata, enhanced_metadata)
 
-        # Filter and apply constraints
-        applicable_constraints = self._apply_sdv_constraints(sdv_constraints)
+        # Filter and instantiate SDV built-in constraints
+        sdv_constraint_instances = self._apply_sdv_constraints(sdv_constraints)
 
-        # Initialize model
-        self.model = GaussianCopulaSynthesizer(
-            metadata,
-            enforce_min_max_values=True,
-            enforce_rounding=True,
-        )
+        # Store programmable constraints for manual enforcement
+        self.programmable_constraints = programmable_constraints or []
 
-        # Apply constraints if any
-        if applicable_constraints:
-            try:
-                # Note: SDV constraint application varies by version
-                # This is a simplified approach
-                for constraint in applicable_constraints:
-                    constraint_class = constraint["constraint_class"]
-                    constraint_params = constraint["constraint_parameters"]
-                    self.logger.info(f"Applied SDV constraint: {constraint_class}")
-            except Exception as e:
-                self.logger.warning(f"Failed to apply some SDV constraints: {str(e)}")
+        # Combine SDV built-in and programmable constraints
+        all_constraints = []
+        if sdv_constraint_instances:
+            all_constraints.extend(sdv_constraint_instances)
+
+        if programmable_constraints:
+            all_constraints.extend(programmable_constraints)
+
+        # Initialize model with all constraints
+        try:
+            if all_constraints:
+                self.model = GaussianCopulaSynthesizer(
+                    metadata,
+                    constraints=all_constraints,
+                    enforce_min_max_values=True,
+                    enforce_rounding=True,
+                )
+                self.logger.info(f"Initialized GaussianCopulaSynthesizer with {len(all_constraints)} constraints "
+                               f"({len(sdv_constraint_instances)} SDV built-in, "
+                               f"{len(programmable_constraints) if programmable_constraints else 0} programmable)")
+            else:
+                self.model = GaussianCopulaSynthesizer(
+                    metadata,
+                    enforce_min_max_values=True,
+                    enforce_rounding=True,
+                )
+                self.logger.info("Initialized GaussianCopulaSynthesizer with no constraints")
+        except Exception as e:
+            self.logger.warning(f"Failed to initialize with constraints, falling back to no constraints: {str(e)}")
+            # Fallback to model without constraints
+            self.model = GaussianCopulaSynthesizer(
+                metadata,
+                enforce_min_max_values=True,
+                enforce_rounding=True,
+            )
 
         # Fit the model
         with warnings.catch_warnings():
@@ -287,10 +400,21 @@ class SDVSynthesizer:
             self.model.fit(training_df)
 
         self.metadata = metadata
-        self.logger.info("SDV model training completed")
+        log_banking_event(
+            self.logger,
+            "sdv_model_training_complete",
+            "SDV model training completed successfully",
+            final_constraints=len(all_constraints) if all_constraints else 0,
+            onehot_mappings=len(onehot_mappings) if onehot_mappings else 0
+        )
 
+    @with_recovery(
+        operation_name="sdv_sampling",
+        strategy=BANKING_RECOVERY_STRATEGIES["data_generation"],
+        context={"operation_name": "data_generation"}
+    )
     def sample(self, num_rows: int) -> pd.DataFrame:
-        """Generate synthetic samples.
+        """Generate synthetic samples with error recovery.
 
         Args:
             num_rows: Number of rows to generate
@@ -304,19 +428,97 @@ class SDVSynthesizer:
         if self.model is None:
             raise ValueError("Model not trained. Call train() first.")
 
-        self.logger.info(f"Generating {num_rows} synthetic samples...")
+        correlation_id = self.logger.new_correlation_id()
+
+        log_banking_event(
+            self.logger,
+            BankingLogEvents.DATA_GENERATION_START,
+            "Starting SDV synthetic sampling",
+            num_rows=num_rows,
+            correlation_id=correlation_id
+        )
 
         # Set seed for reproducibility
         np.random.seed(self.seed)
 
         # Generate samples
-        with warnings.catch_warnings():
-            warnings.filterwarnings("ignore", category=UserWarning)
-            synthetic_df = self.model.sample(num_rows)
+        try:
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", category=UserWarning)
+                synthetic_df = self.model.sample(num_rows)
+        except Exception as e:
+            log_banking_event(
+                self.logger,
+                "data_generation_error",
+                f"SDV sampling failed: {str(e)}",
+                error_type=type(e).__name__,
+                num_rows=num_rows
+            )
+            raise ValueError(f"Synthesis sampling failed: {str(e)}")
+
+        # Check if sampling produced data
+        if synthetic_df is None:
+            raise ValueError("SDV model.sample() returned None")
+
+        print(f"DEBUG: Sampled data shape: {synthetic_df.shape}")
 
         # Apply OneHot fallback expansion
         if hasattr(self, 'onehot_mappings') and self.onehot_mappings:
+            print(f"DEBUG: Applying OneHot expansion")
             synthetic_df = self.onehot_fallback.expand_onehot_after_sampling(synthetic_df, self.onehot_mappings)
 
-        self.logger.info(f"Generated synthetic data: {len(synthetic_df)} rows, {len(synthetic_df.columns)} columns")
+        # Manually enforce programmable constraints
+        if hasattr(self, 'programmable_constraints') and self.programmable_constraints:
+            print(f"DEBUG: Applying {len(self.programmable_constraints)} programmable constraints")
+            synthetic_df = self._enforce_programmable_constraints(synthetic_df)
+
+        # Validate generated data integrity
+        print(f"DEBUG: Validating data integrity")
+        try:
+            self.integrity_checker.validate_dataframe(synthetic_df, "sdv_sampling")
+            print(f"DEBUG: Data validation passed")
+        except Exception as e:
+            print(f"DEBUG: Data validation failed: {e}")
+            raise
+
+        log_banking_event(
+            self.logger,
+            BankingLogEvents.DATA_GENERATION_COMPLETE,
+            "SDV synthetic sampling completed successfully",
+            generated_rows=len(synthetic_df),
+            generated_columns=len(synthetic_df.columns),
+            data_shape=synthetic_df.shape,
+            onehot_expansions=len(self.onehot_mappings) if hasattr(self, 'onehot_mappings') and self.onehot_mappings else 0
+        )
+
         return synthetic_df
+
+    def _enforce_programmable_constraints(self, synthetic_df: pd.DataFrame) -> pd.DataFrame:
+        """Manually enforce programmable constraints using reverse_transform.
+
+        Args:
+            synthetic_df: Synthetic data to enforce constraints on
+
+        Returns:
+            Data with constraints enforced
+        """
+        result_df = synthetic_df.copy()
+
+        for constraint in self.programmable_constraints:
+            try:
+                # Apply transform first to prepare data
+                transformed_df = constraint.transform(result_df)
+
+                # Apply reverse_transform to enforce the constraint
+                enforced_df = constraint.reverse_transform(transformed_df)
+
+                result_df = enforced_df
+
+                self.logger.info(f"Applied programmable constraint: {type(constraint).__name__}")
+
+            except Exception as e:
+                self.logger.error(f"Failed to apply programmable constraint {type(constraint).__name__}: {str(e)}")
+                # Continue with other constraints even if one fails
+                continue
+
+        return result_df

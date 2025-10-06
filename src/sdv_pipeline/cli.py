@@ -245,8 +245,10 @@ def run(
     bedrock_model_id: str = typer.Option(
         "anthropic.claude-3-5-sonnet-20240620-v1:0", help="Bedrock model ID"
     ),
+    model: str = typer.Option("gaussian", help="Synthesis model: gaussian|ctgan"),
+    interactive: bool = typer.Option(False, help="Allow tiny clarifications if LLM confidence low"),
     csr_threshold: float = typer.Option(0.995, help="CSR threshold for HARD constraints"),
-    min_nn_distance: float = typer.Option(0.1, help="Minimum k-NN distance threshold for privacy"),
+    nn_min_distance: float = typer.Option(0.1, help="Minimum k-NN distance threshold for privacy"),
     drift_threshold: float = typer.Option(0.05, help="Maximum acceptable drift percentage"),
     privacy_strict: bool = typer.Option(True, help="Strict privacy validation mode"),
     generate_markdown: bool = typer.Option(True, help="Generate human-readable markdown report"),
@@ -293,7 +295,8 @@ def run(
         llm_interface = BedrockLLMInterface(
             region=bedrock_region,
             model_id=bedrock_model_id,
-            max_samples_per_col=max_llm_samples_per_col
+            max_samples_per_col=max_llm_samples_per_col,
+            interactive=interactive
         )
         enhanced_metadata, constraint_spec = llm_interface.generate_constraints(
             profile, sdv_metadata, rules, id_regex_hints
@@ -302,17 +305,21 @@ def run(
         # Phase 2: Compile and synthesize
         console.print("[yellow]4. Compiling constraints...[/yellow]")
         compiler = ConstraintCompiler()
-        sdv_constraints, post_processing_actions = compiler.compile_constraints(constraint_spec)
+        sdv_constraints, programmable_constraints, post_processing_actions = compiler.compile_constraints(constraint_spec)
 
         console.print(f"   SDV constraints: {len(sdv_constraints)}")
+        console.print(f"   Programmable constraints: {len(programmable_constraints)}")
         console.print(f"   Post-processing actions: {len(post_processing_actions)}")
 
-        console.print("[yellow]5. Training synthesis model...[/yellow]")
-        synthesizer = SDVSynthesizer(seed=seed)
-        synthesizer.train(df, enhanced_metadata, sdv_constraints)
+        console.print(f"[yellow]5. Training synthesis model ({model})...[/yellow]")
+        synthesizer = SDVSynthesizer(seed=seed, model_type=model)
+        synthesizer.train(df, enhanced_metadata, sdv_constraints, programmable_constraints)
 
         console.print(f"[yellow]6. Generating {num_rows} synthetic samples...[/yellow]")
         synthetic_df = synthesizer.sample(num_rows)
+
+        if synthetic_df is None:
+            raise ValueError("Synthesis failed - no data generated")
 
         console.print("[yellow]7. Applying constraint enforcement...[/yellow]")
         post_processor = PostProcessor(seed=seed)
@@ -326,9 +333,14 @@ def run(
             processed_df, post_processing_actions, csr_threshold
         )
 
+        # Validate model selection
+        if model not in ["gaussian", "ctgan"]:
+            console.print(f"[red]Error: Invalid model '{model}'. Use 'gaussian' or 'ctgan'.[/red]")
+            raise typer.Exit(1)
+
         # Phase 3: Quality validation
         console.print("[yellow]9. Validating privacy compliance...[/yellow]")
-        privacy_engine = PrivacyEngine(min_nn_distance=min_nn_distance)
+        privacy_engine = PrivacyEngine(min_nn_distance=nn_min_distance)
 
         # Extract faker providers for PII scanning
         faker_providers = {
@@ -503,37 +515,324 @@ def run(
 
 
 @app.command()
-def check():
-    """Check registry and installation."""
-    console.print("[blue]Checking SDV pipeline installation...[/blue]")
+def check(
+    input_path: Optional[str] = typer.Argument(None, help="Path to input dataset (optional)"),
+    constraints_path: Optional[str] = typer.Option(None, help="Path to constraints.json file to validate"),
+):
+    """Check registry and installation, optionally validate constraints against data."""
+    if constraints_path and input_path:
+        console.print(f"[blue]Validating constraints against dataset: {input_path}[/blue]")
+
+        try:
+            # Load dataset
+            df = load_dataset(input_path)
+            console.print(f"Loaded dataset: {len(df)} rows, {len(df.columns)} columns")
+
+            # Load constraints
+            if not Path(constraints_path).exists():
+                console.print(f"[red]Error: Constraints file not found: {constraints_path}[/red]")
+                raise typer.Exit(1)
+
+            with open(constraints_path, 'r') as f:
+                constraints_data = json.load(f)
+
+            # Parse constraint spec
+            from .models.constraints import ConstraintSpec
+            try:
+                constraint_spec = ConstraintSpec(**constraints_data)
+                console.print(f"[green]✓ Constraints file valid: {len(constraint_spec.constraints)} constraints[/green]")
+            except Exception as e:
+                console.print(f"[red]✗ Invalid constraints file: {str(e)}[/red]")
+                raise typer.Exit(1)
+
+            # Validate constraints against registry
+            registry = ConstraintRegistry()
+            validation_errors = []
+
+            for constraint in constraint_spec.constraints:
+                try:
+                    registry_entry = registry.get_constraint(constraint.name)
+                    if not registry_entry:
+                        validation_errors.append(f"Unknown constraint: {constraint.name}")
+                        continue
+
+                    # Validate parameters against schema
+                    from jsonschema import validate as json_validate, ValidationError
+                    try:
+                        json_validate(constraint.params, registry_entry["param_schema"])
+                    except ValidationError as ve:
+                        validation_errors.append(f"Invalid params for {constraint.name}: {ve.message}")
+
+                except Exception as e:
+                    validation_errors.append(f"Error validating {constraint.name}: {str(e)}")
+
+            if validation_errors:
+                console.print("[red]✗ Constraint validation failed:[/red]")
+                for error in validation_errors:
+                    console.print(f"  - {error}")
+                raise typer.Exit(1)
+            else:
+                console.print("[green]✓ All constraints valid against registry[/green]")
+
+            # Check column references
+            column_errors = []
+            available_columns = set(df.columns)
+
+            for constraint in constraint_spec.constraints:
+                # Extract column references from params
+                params = constraint.params
+                columns_to_check = []
+
+                # Common parameter names that reference columns
+                for param_name in ['column', 'columns', 'low_column', 'high_column', 'sum_column', 'target_column', 'groupby_columns']:
+                    if param_name in params:
+                        value = params[param_name]
+                        if isinstance(value, str):
+                            columns_to_check.append(value)
+                        elif isinstance(value, list):
+                            columns_to_check.extend(value)
+
+                # Check if columns exist
+                for col in columns_to_check:
+                    if col not in available_columns:
+                        column_errors.append(f"Constraint {constraint.name} references missing column: {col}")
+
+            if column_errors:
+                console.print("[red]✗ Column reference validation failed:[/red]")
+                for error in column_errors:
+                    console.print(f"  - {error}")
+                raise typer.Exit(1)
+            else:
+                console.print("[green]✓ All column references valid[/green]")
+
+            console.print("[green]Constraint validation passed![/green]")
+
+        except typer.Exit:
+            raise
+        except Exception as e:
+            console.print(f"[red]Validation failed: {str(e)}[/red]")
+            raise typer.Exit(1)
+    else:
+        console.print("[blue]Checking SDV pipeline installation...[/blue]")
+
+        try:
+            # Check registry
+            registry = ConstraintRegistry()
+            version = registry.get_version()
+            constraints = registry.get_all_constraints()
+
+            console.print(f"[green]✓ Registry version: {version}[/green]")
+            console.print(f"[green]✓ Constraints loaded: {len(constraints)}[/green]")
+
+            # Check AWS credentials
+            import boto3
+            from botocore.exceptions import NoCredentialsError
+            try:
+                client = boto3.client("bedrock-runtime", region_name="us-east-1")
+                console.print("[green]✓ AWS credentials configured[/green]")
+            except NoCredentialsError:
+                console.print("[yellow]⚠ AWS credentials not found[/yellow]")
+                console.print("Configure with: aws configure")
+
+            # Check dependencies
+            import sdv
+            console.print(f"[green]✓ SDV version: {sdv.__version__}[/green]")
+
+            console.print("[green]Installation check passed![/green]")
+
+        except Exception as e:
+            console.print(f"[red]Installation check failed: {str(e)}[/red]")
+            raise typer.Exit(1)
+
+
+@app.command()
+def report(
+    bundle_path: str = typer.Argument(..., help="Path to run bundle directory"),
+    format: str = typer.Option("console", help="Output format: console|json|markdown"),
+    output_file: Optional[str] = typer.Option(None, help="Output file path (for json/markdown formats)"),
+):
+    """Pretty-print a synthesis run bundle."""
+    bundle_dir = Path(bundle_path)
+
+    if not bundle_dir.exists() or not bundle_dir.is_dir():
+        console.print(f"[red]Error: Bundle directory not found: {bundle_path}[/red]")
+        raise typer.Exit(1)
 
     try:
-        # Check registry
-        registry = ConstraintRegistry()
-        version = registry.get_version()
-        constraints = registry.get_all_constraints()
+        # Load run report
+        report_path = bundle_dir / "run_report.json"
+        if not report_path.exists():
+            console.print(f"[red]Error: run_report.json not found in bundle[/red]")
+            raise typer.Exit(1)
 
-        console.print(f"[green]✓ Registry version: {version}[/green]")
-        console.print(f"[green]✓ Constraints loaded: {len(constraints)}[/green]")
+        with open(report_path, 'r') as f:
+            run_report = json.load(f)
 
-        # Check AWS credentials
-        import boto3
-        from botocore.exceptions import NoCredentialsError
-        try:
-            client = boto3.client("bedrock-runtime", region_name="us-east-1")
-            console.print("[green]✓ AWS credentials configured[/green]")
-        except NoCredentialsError:
-            console.print("[yellow]⚠ AWS credentials not found[/yellow]")
-            console.print("Configure with: aws configure")
+        if format == "console":
+            # Display comprehensive console report
+            console.print(f"[blue]Synthesis Run Report: {bundle_dir.name}[/blue]")
+            console.print("")
 
-        # Check dependencies
-        import sdv
-        console.print(f"[green]✓ SDV version: {sdv.__version__}[/green]")
+            # Basic info
+            console.print("[yellow]Basic Information[/yellow]")
+            console.print(f"Version: {run_report.get('version', 'Unknown')}")
+            console.print(f"Registry Version: {run_report.get('registry_version', 'Unknown')}")
+            console.print(f"Seed: {run_report.get('seed', 'Unknown')}")
+            console.print(f"Timestamp: {run_report.get('timestamp', 'Unknown')}")
+            console.print(f"Execution Time: {run_report.get('execution_time_seconds', 0):.1f} seconds")
+            console.print("")
 
-        console.print("[green]Installation check passed![/green]")
+            # Input summary
+            input_summary = run_report.get('input_summary', {})
+            console.print("[yellow]Input Data[/yellow]")
+            console.print(f"Rows: {input_summary.get('rows', 'Unknown')}")
+            console.print(f"Columns: {input_summary.get('columns', 'Unknown')}")
+            console.print(f"File: {input_summary.get('file_path', 'Unknown')}")
+            console.print(f"Size: {input_summary.get('file_size_mb', 0):.1f} MB")
+            console.print("")
+
+            # Constraints applied
+            constraints_applied = run_report.get('constraints_applied', [])
+            if constraints_applied:
+                console.print("[yellow]Constraints Applied[/yellow]")
+                constraint_table = Table()
+                constraint_table.add_column("Name")
+                constraint_table.add_column("Implementation")
+                constraint_table.add_column("Stage")
+                constraint_table.add_column("Severity")
+
+                for constraint in constraints_applied:
+                    constraint_table.add_row(
+                        constraint.get('name', ''),
+                        constraint.get('implementation', ''),
+                        str(constraint.get('stage', '')),
+                        constraint.get('severity', 'HARD')
+                    )
+
+                console.print(constraint_table)
+                console.print("")
+
+            # Quality assessment
+            overall_assessment = run_report.get('overall_assessment', {})
+            recommendation = overall_assessment.get('recommendation', 'UNKNOWN')
+            quality_score = overall_assessment.get('quality_score', 0)
+
+            console.print("[yellow]Quality Assessment[/yellow]")
+            if recommendation == "APPROVED":
+                console.print(f"[green]✓ Status: {recommendation}[/green]")
+            elif recommendation == "APPROVED_WITH_MONITORING":
+                console.print(f"[yellow]⚠ Status: {recommendation}[/yellow]")
+            else:
+                console.print(f"[red]✗ Status: {recommendation}[/red]")
+
+            console.print(f"Quality Score: {quality_score}/100")
+            console.print("")
+
+            # Quality gates
+            quality_gates_report = run_report.get('quality_gates_report', {})
+            individual_gates = quality_gates_report.get('individual_gates', {})
+
+            if individual_gates:
+                console.print("[yellow]Quality Gates[/yellow]")
+                gates_table = Table()
+                gates_table.add_column("Gate")
+                gates_table.add_column("Status")
+                gates_table.add_column("Message")
+
+                for gate_name, gate_result in individual_gates.items():
+                    status = gate_result.get('status', 'UNKNOWN')
+                    message = gate_result.get('message', '')
+
+                    if status == "PASS":
+                        status_display = "[green]✓ PASS[/green]"
+                    elif status == "WARNING":
+                        status_display = "[yellow]⚠ WARNING[/yellow]"
+                    else:
+                        status_display = "[red]✗ FAIL[/red]"
+
+                    gates_table.add_row(
+                        gate_name.replace('_', ' ').title(),
+                        status_display,
+                        message[:60] + "..." if len(message) > 60 else message
+                    )
+
+                console.print(gates_table)
+                console.print("")
+
+            # Constraint satisfaction
+            evaluation_report = run_report.get('evaluation_report', {})
+            constraint_results = evaluation_report.get('constraint_results', {})
+
+            if constraint_results:
+                console.print("[yellow]Constraint Satisfaction[/yellow]")
+                csr_table = Table()
+                csr_table.add_column("Constraint")
+                csr_table.add_column("CSR")
+                csr_table.add_column("Status")
+
+                for constraint_key, result in constraint_results.items():
+                    csr = result.get('csr', 0)
+                    passed = result.get('passed', False)
+                    constraint_name = result.get('constraint_name', constraint_key)
+
+                    status_display = "[green]✓ PASS[/green]" if passed else "[red]✗ FAIL[/red]"
+
+                    csr_table.add_row(
+                        constraint_name,
+                        f"{csr:.3f}",
+                        status_display
+                    )
+
+                console.print(csr_table)
+                console.print("")
+
+            # Privacy and drift summary
+            privacy_report = run_report.get('privacy_report', {})
+            drift_report = run_report.get('drift_report', {})
+
+            console.print("[yellow]Privacy & Drift Summary[/yellow]")
+            console.print(f"Privacy Status: {'✓ PASS' if privacy_report.get('privacy_passed', False) else '✗ FAIL'}")
+            console.print(f"Exact Duplicates: {privacy_report.get('exact_duplicates_count', 0)}")
+            console.print(f"Drift Detected: {'Yes' if drift_report.get('drift_detected', False) else 'No'}")
+
+            # Synthetic data info
+            synthetic_summary = run_report.get('synthetic_summary', {})
+            console.print("")
+            console.print("[yellow]Synthetic Data[/yellow]")
+            console.print(f"Rows Generated: {synthetic_summary.get('rows', 'Unknown')}")
+            console.print(f"Columns: {synthetic_summary.get('columns', 'Unknown')}")
+
+        elif format == "json":
+            # Output raw JSON
+            output_content = json.dumps(run_report, indent=2, default=str)
+
+            if output_file:
+                with open(output_file, 'w') as f:
+                    f.write(output_content)
+                console.print(f"[green]JSON report written to: {output_file}[/green]")
+            else:
+                console.print(output_content)
+
+        elif format == "markdown":
+            # Generate markdown report
+            from .core.reporter import SyntheticDataReporter
+            reporter = SyntheticDataReporter(version=run_report.get('version', '1.0.0'))
+
+            if output_file:
+                markdown_path = Path(output_file)
+                reporter.write_markdown_report(run_report, markdown_path)
+                console.print(f"[green]Markdown report written to: {output_file}[/green]")
+            else:
+                # Generate markdown and print to console
+                markdown_content = reporter._generate_markdown_content(run_report)
+                console.print(markdown_content)
+
+        else:
+            console.print(f"[red]Error: Unsupported format '{format}'. Use: console|json|markdown[/red]")
+            raise typer.Exit(1)
 
     except Exception as e:
-        console.print(f"[red]Installation check failed: {str(e)}[/red]")
+        console.print(f"[red]Failed to generate report: {str(e)}[/red]")
         raise typer.Exit(1)
 
 

@@ -6,6 +6,7 @@ import logging
 
 from ..models.constraints import ConstraintSpec, Constraint
 from ..utils.registry import ConstraintRegistry
+from .constraint_factory import ProgrammableConstraintFactory
 
 
 @dataclass
@@ -14,7 +15,7 @@ class EnforcementAction:
 
     constraint_name: str
     stage: int
-    mode: str  # SDV, CUSTOM, ALIAS
+    implementation: str  # sdv_builtin, programmable, postprocessor, alias
     action_type: str  # sdv_constraint, post_processor, alias_expansion
     params: Dict[str, Any]
     severity: str = "HARD"
@@ -27,6 +28,7 @@ class ConstraintCompiler:
     def __init__(self):
         """Initialize compiler."""
         self.registry = ConstraintRegistry()
+        self.programmable_factory = ProgrammableConstraintFactory()
         self.logger = logging.getLogger(__name__)
 
     def _expand_aliases(self, constraint: Constraint) -> List[Constraint]:
@@ -40,7 +42,7 @@ class ConstraintCompiler:
         """
         constraint_def = self.registry.get_constraint(constraint.name)
 
-        if constraint_def["mode"] != "ALIAS":
+        if constraint_def["implementation"] != "alias":
             return [constraint]
 
         expanded = []
@@ -87,6 +89,83 @@ class ConstraintCompiler:
 
         return expanded
 
+    def _translate_llm_parameters(self, constraint: Constraint) -> Constraint:
+        """Translate LLM-generated parameters to registry-expected parameters.
+
+        Args:
+            constraint: Constraint with LLM-generated parameters
+
+        Returns:
+            Constraint with translated parameters
+        """
+        # Handle GROUP_DISTINCT semantic conversion first
+        if constraint.name == "GROUP_DISTINCT":
+            # Convert GROUP_DISTINCT to GROUP_SAME_VALUES due to semantic mismatch
+            # LLM means "same values within group" but GROUP_DISTINCT enforces "unique values"
+            self.logger.info(f"Converting GROUP_DISTINCT to GROUP_SAME_VALUES - correcting 'same values within group' semantics")
+
+            translated_params = {}
+
+            # Convert groupby parameter
+            if "groupby" in constraint.params:
+                groupby_value = constraint.params["groupby"]
+                translated_params["groupby_columns"] = [groupby_value] if isinstance(groupby_value, str) else groupby_value
+
+            # Convert columns parameter
+            if "columns" in constraint.params:
+                columns_value = constraint.params["columns"]
+                translated_params["target_columns"] = columns_value if isinstance(columns_value, list) else [columns_value]
+
+            # Create new constraint with corrected name and parameters
+            return Constraint(
+                name="GROUP_SAME_VALUES",
+                params=translated_params,
+                when=constraint.when,
+                severity=constraint.severity,
+                confidence=constraint.confidence
+            )
+
+        # Parameter translation mappings for other constraints
+        param_translations = {
+            "GROUP_CARDINALITY": {
+                "groupby": "groupby_columns",  # string -> array
+                "count": "cardinality"         # count -> cardinality
+            }
+        }
+
+        if constraint.name not in param_translations:
+            return constraint
+
+        # Apply parameter translations
+        translated_params = {}
+        translation_map = param_translations[constraint.name]
+
+        for llm_param, registry_param in translation_map.items():
+            if llm_param in constraint.params:
+                value = constraint.params[llm_param]
+
+                # Handle special conversions
+                if constraint.name == "GROUP_CARDINALITY":
+                    if llm_param == "groupby":
+                        # Convert string to array
+                        translated_params[registry_param] = [value] if isinstance(value, str) else value
+                    else:
+                        translated_params[registry_param] = value
+
+        # Copy any parameters that don't need translation
+        for param_name, param_value in constraint.params.items():
+            if param_name not in translation_map:
+                translated_params[param_name] = param_value
+
+        # Create new constraint with translated parameters
+        return Constraint(
+            name=constraint.name,
+            params=translated_params,
+            when=constraint.when,
+            severity=constraint.severity,
+            confidence=constraint.confidence
+        )
+
     def _map_to_sdv_constraint(self, constraint: Constraint) -> Optional[Dict[str, Any]]:
         """Map constraint to SDV built-in constraint.
 
@@ -98,7 +177,7 @@ class ConstraintCompiler:
         """
         constraint_def = self.registry.get_constraint(constraint.name)
 
-        if constraint_def["mode"] != "SDV":
+        if constraint_def["implementation"] != "sdv_builtin":
             return None
 
         # Map to SDV constraint types
@@ -133,7 +212,7 @@ class ConstraintCompiler:
 
         elif constraint.name == "UNIQUE_COMBINATIONS":
             return {
-                "constraint_class": "UniqueCombinations",
+                "constraint_class": "FixedCombinations",
                 "constraint_parameters": {
                     "column_names": constraint.params["columns"]
                 }
@@ -181,60 +260,100 @@ class ConstraintCompiler:
         return EnforcementAction(
             constraint_name=constraint.name,
             stage=constraint_def["stage"],
-            mode="CUSTOM",
+            implementation=constraint_def["implementation"],
             action_type="post_processor",
             params=constraint.params,
             severity=constraint.severity or "HARD",
             when_conditions=constraint.when
         )
 
-    def compile_constraints(self, constraint_spec: ConstraintSpec) -> Tuple[List[Dict[str, Any]], List[EnforcementAction]]:
+    def compile_constraints(self, constraint_spec: ConstraintSpec) -> Tuple[List[Dict[str, Any]], List[Any], List[EnforcementAction]]:
         """Compile constraint specification into SDV constraints and post-processing plan.
 
         Args:
             constraint_spec: Constraint specification to compile
 
         Returns:
-            Tuple of (sdv_constraints, post_processing_actions)
+            Tuple of (sdv_constraints, programmable_constraints, post_processing_actions)
         """
         sdv_constraints = []
+        programmable_constraints = []
         post_processing_actions = []
 
-        # First pass: expand aliases
+        # First pass: expand aliases and translate parameters
         expanded_constraints = []
         for constraint in constraint_spec.constraints:
             if constraint.name == "UNSUPPORTED":
                 self.logger.warning(f"Unsupported constraint: {constraint.params.get('reason', 'Unknown')}")
                 continue
 
-            expanded = self._expand_aliases(constraint)
+            # Apply parameter translation first
+            translated_constraint = self._translate_llm_parameters(constraint)
+            if translated_constraint is None:
+                # Constraint was skipped during translation
+                continue
+
+            self.logger.debug(f"Translated {constraint.name} params: {constraint.params} -> {translated_constraint.params}")
+
+            # Then expand aliases
+            expanded = self._expand_aliases(translated_constraint)
             expanded_constraints.extend(expanded)
 
-        # Second pass: map to SDV or post-processors
+        # Second pass: route to appropriate enforcement method
         for constraint in expanded_constraints:
-            # Try to map to SDV built-in first
-            sdv_constraint = self._map_to_sdv_constraint(constraint)
+            constraint_def = self.registry.get_constraint(constraint.name)
+            implementation = constraint_def.get("implementation", "unknown")
 
-            if sdv_constraint:
-                # Add when conditions if present
-                if constraint.when:
-                    sdv_constraint["constraint_parameters"]["handling_strategy"] = "transform"
-                    # Note: SDV when conditions would be handled differently
-                    # For now, we'll handle when-scoped constraints in post-processing
+            if implementation == "sdv_builtin":
+                # Map to SDV built-in constraint
+                sdv_constraint = self._map_to_sdv_constraint(constraint)
+                if sdv_constraint:
+                    # Handle when conditions by routing to post-processing
+                    if constraint.when:
+                        self.logger.info(f"Routing {constraint.name} with when conditions to post-processing")
+                        post_processing_actions.append(self._create_post_processor_action(constraint))
+                    else:
+                        sdv_constraints.append(sdv_constraint)
+                        self.logger.info(f"Mapped {constraint.name} to SDV constraint")
+                else:
+                    self.logger.warning(f"Failed to map SDV constraint: {constraint.name}")
 
-                sdv_constraints.append(sdv_constraint)
-                self.logger.info(f"Mapped {constraint.name} to SDV constraint")
-
-            else:
+            elif implementation == "postprocessor":
                 # Create post-processor action
                 action = self._create_post_processor_action(constraint)
                 post_processing_actions.append(action)
                 self.logger.info(f"Mapped {constraint.name} to post-processor (stage {action.stage})")
 
+            elif implementation == "programmable":
+                # Create programmable constraint instance
+                try:
+                    programmable_constraint = self.programmable_factory.create_constraint(
+                        constraint.name, constraint.params
+                    )
+
+                    # Handle when conditions by routing to post-processing
+                    if constraint.when:
+                        self.logger.info(f"Routing programmable {constraint.name} with when conditions to post-processing")
+                        action = self._create_post_processor_action(constraint)
+                        post_processing_actions.append(action)
+                    else:
+                        programmable_constraints.append(programmable_constraint)
+                        self.logger.info(f"Created programmable constraint: {constraint.name}")
+
+                except Exception as e:
+                    self.logger.error(f"Failed to create programmable constraint {constraint.name}: {str(e)}")
+                    # Fall back to post-processing
+                    action = self._create_post_processor_action(constraint)
+                    post_processing_actions.append(action)
+
+            else:
+                self.logger.error(f"Unknown implementation type '{implementation}' for constraint {constraint.name}")
+                raise ValueError(f"Unsupported constraint implementation: {implementation}")
+
         # Sort post-processing actions by stage for deterministic ordering
         post_processing_actions.sort(key=lambda x: (x.stage, x.constraint_name))
 
-        return sdv_constraints, post_processing_actions
+        return sdv_constraints, programmable_constraints, post_processing_actions
 
     def get_enforcement_stages(self, actions: List[EnforcementAction]) -> Dict[int, List[EnforcementAction]]:
         """Group enforcement actions by stage.
