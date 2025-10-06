@@ -737,6 +737,1205 @@ class ConstraintEnforcer:
 
         return result, {"repaired": repairs}
 
+    def enforce_group_cardinality(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce GROUP_CARDINALITY constraint by adjusting group sizes.
+
+        Args:
+            df: Input dataframe
+            action: Enforcement action
+
+        Returns:
+            Tuple of (modified_df, repair_stats)
+        """
+        params = action.params
+        groupby_columns = params.get("groupby_columns", [])
+        cardinality = params.get("cardinality")
+        id_column = params.get("id_column")
+
+        if not groupby_columns or cardinality is None:
+            return df, {"repaired": 0, "error": "Missing groupby_columns or cardinality"}
+
+        if cardinality <= 0:
+            return df, {"repaired": 0, "error": "cardinality must be positive"}
+
+        # Convert single column to list if needed
+        if isinstance(groupby_columns, str):
+            groupby_columns = [groupby_columns]
+
+        # Check if all columns exist
+        missing_cols = [col for col in groupby_columns if col not in df.columns]
+        if missing_cols:
+            return df, {"repaired": 0, "error": f"Missing columns: {missing_cols}"}
+
+        result = df.copy()
+        repairs = 0
+
+        # GROUP_CARDINALITY enforces number of unique values in id_column per group
+        if not id_column or id_column not in df.columns:
+            return df, {"repaired": 0, "error": f"id_column '{id_column}' not found"}
+
+        # Check current cardinality per group
+        current_cardinalities = result.groupby(groupby_columns)[id_column].nunique()
+
+        new_rows = []
+
+        for group_key, group_data in result.groupby(groupby_columns):
+            current_unique_count = group_data[id_column].nunique()
+
+            if current_unique_count == cardinality:
+                # Perfect cardinality, keep as is
+                new_rows.append(group_data)
+            elif current_unique_count > cardinality:
+                # Too many unique values, keep only first N unique values
+                unique_ids = group_data[id_column].unique()[:cardinality]
+                filtered_data = group_data[group_data[id_column].isin(unique_ids)]
+                new_rows.append(filtered_data)
+                repairs += current_unique_count - cardinality
+            else:
+                # Too few unique values, duplicate some
+                needed = cardinality - current_unique_count
+
+                # Take existing unique values and duplicate them
+                existing_unique_ids = group_data[id_column].unique()
+
+                for i in range(needed):
+                    # Pick a random existing ID to duplicate
+                    np.random.seed(self.seed + i)
+                    base_id = np.random.choice(existing_unique_ids)
+
+                    # Find rows with this ID
+                    base_rows = group_data[group_data[id_column] == base_id]
+
+                    # Create duplicates with new IDs
+                    duplicates = base_rows.copy()
+                    group_str = "-".join(str(group_key) if not isinstance(group_key, tuple) else str(x) for x in group_key)
+                    new_id = f"{group_str}-dup-{i:03d}"
+                    duplicates[id_column] = new_id
+
+                    # Add to group data
+                    group_data = pd.concat([group_data, duplicates], ignore_index=False)
+
+                new_rows.append(group_data)
+                repairs += needed
+
+        if new_rows:
+            result = pd.concat(new_rows, ignore_index=True)
+
+        return result, {"repaired": repairs}
+
+    def enforce_category_map(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce CATEGORY_MAP constraint by fixing categorical dependencies.
+
+        Args:
+            df: Input dataframe
+            action: Enforcement action
+
+        Returns:
+            Tuple of (modified_df, repair_stats)
+        """
+        params = action.params
+        driver_column = params.get("driver_column")
+        dependent_column = params.get("dependent_column")
+        category_map = params.get("category_map", {})
+
+        if not all([driver_column, dependent_column]):
+            return df, {"repaired": 0, "error": "Missing driver_column or dependent_column"}
+
+        if not category_map:
+            return df, {"repaired": 0, "error": "category_map cannot be empty"}
+
+        missing_cols = [col for col in [driver_column, dependent_column] if col not in df.columns]
+        if missing_cols:
+            return df, {"repaired": 0, "error": f"Missing columns: {missing_cols}"}
+
+        result = df.copy()
+        repairs = 0
+
+        # Find violations where dependent value doesn't match expected mapping
+        for driver_value, expected_dependent in category_map.items():
+            mask = result[driver_column] == driver_value
+            violation_mask = mask & (result[dependent_column] != expected_dependent)
+
+            violation_count = violation_mask.sum()
+            if violation_count > 0:
+                result.loc[violation_mask, dependent_column] = expected_dependent
+                repairs += violation_count
+
+        return result, {"repaired": repairs}
+
+    def enforce_global_proportion_hard(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce GLOBAL_PROPORTION_HARD constraint by adjusting value distributions.
+
+        Args:
+            df: Input dataframe
+            action: Enforcement action
+
+        Returns:
+            Tuple of (modified_df, repair_stats)
+        """
+        params = action.params
+        column = params.get("column")
+        proportions = params.get("proportions", {})
+        tolerance = params.get("tolerance", 0.01)
+
+        if not column:
+            return df, {"repaired": 0, "error": "No column specified"}
+
+        if column not in df.columns:
+            return df, {"repaired": 0, "error": f"Missing column: {column}"}
+
+        if not proportions:
+            return df, {"repaired": 0, "error": "proportions cannot be empty"}
+
+        result = df.copy()
+        total_rows = len(result)
+        repairs = 0
+
+        # Calculate target counts for each value
+        target_counts = {}
+        total_target = 0
+        for value, proportion in proportions.items():
+            count = int(total_rows * proportion)
+            target_counts[value] = count
+            total_target += count
+
+        # Adjust for rounding errors
+        if total_target < total_rows:
+            # Add remaining rows to the largest proportion value
+            largest_value = max(proportions.items(), key=lambda x: x[1])[0]
+            target_counts[largest_value] += total_rows - total_target
+
+        # Create new distribution by sampling
+        new_values = []
+        for value, count in target_counts.items():
+            new_values.extend([value] * count)
+
+        # Shuffle to randomize assignment
+        np.random.seed(self.seed)
+        np.random.shuffle(new_values)
+
+        # Ensure we have exactly the right number of values
+        if len(new_values) > total_rows:
+            new_values = new_values[:total_rows]
+        elif len(new_values) < total_rows:
+            # Pad with the most common value
+            most_common = max(target_counts.items(), key=lambda x: x[1])[0]
+            new_values.extend([most_common] * (total_rows - len(new_values)))
+
+        # Count changes
+        original_values = result[column].values
+        repairs = sum(1 for old, new in zip(original_values, new_values) if old != new)
+
+        # Apply new distribution
+        result[column] = new_values
+
+        return result, {"repaired": repairs}
+
+    def enforce_coverage_required(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce COVERAGE_REQUIRED constraint by ensuring required values are present.
+
+        Args:
+            df: Input dataframe
+            action: Enforcement action
+
+        Returns:
+            Tuple of (modified_df, repair_stats)
+        """
+        params = action.params
+        column = params.get("column")
+        required_values = params.get("required_values", [])
+        min_coverage = params.get("min_coverage", 1.0)
+
+        if not column:
+            return df, {"repaired": 0, "error": "No column specified"}
+
+        if column not in df.columns:
+            return df, {"repaired": 0, "error": f"Missing column: {column}"}
+
+        if not required_values:
+            return df, {"repaired": 0, "error": "required_values cannot be empty"}
+
+        result = df.copy()
+        repairs = 0
+
+        # Check which required values are missing
+        existing_values = set(result[column].unique())
+        missing_values = [v for v in required_values if v not in existing_values]
+
+        required_count = int(len(required_values) * min_coverage)
+        missing_count = len(missing_values)
+
+        if missing_count > (len(required_values) - required_count):
+            # Need to add some missing values
+            values_to_add = missing_values[:missing_count - (len(required_values) - required_count)]
+
+            for value_to_add in values_to_add:
+                # Find a random row to replace
+                if len(result) > 0:
+                    np.random.seed(self.seed)
+                    replace_idx = np.random.choice(result.index)
+                    result.at[replace_idx, column] = value_to_add
+                    repairs += 1
+
+        return result, {"repaired": repairs}
+
+    def enforce_group_exists_in_set(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce GROUP_EXISTS_IN_SET constraint by validating group values.
+
+        Args:
+            df: Input dataframe
+            action: Enforcement action
+
+        Returns:
+            Tuple of (modified_df, repair_stats)
+        """
+        params = action.params
+        groupby_columns = params.get("groupby_columns", [])
+        target_column = params.get("target_column")
+        allowed_values = params.get("allowed_values", [])
+
+        if not groupby_columns or not target_column:
+            return df, {"repaired": 0, "error": "Missing groupby_columns or target_column"}
+
+        if not allowed_values:
+            return df, {"repaired": 0, "error": "allowed_values cannot be empty"}
+
+        # Convert single column to list if needed
+        if isinstance(groupby_columns, str):
+            groupby_columns = [groupby_columns]
+
+        # Check if all columns exist
+        missing_cols = [col for col in (groupby_columns + [target_column]) if col not in df.columns]
+        if missing_cols:
+            return df, {"repaired": 0, "error": f"Missing columns: {missing_cols}"}
+
+        result = df.copy()
+        allowed_set = set(allowed_values)
+
+        # Find violations
+        violation_mask = ~result[target_column].isin(allowed_set)
+        repairs = violation_mask.sum()
+
+        if repairs > 0:
+            # Replace invalid values with random allowed values
+            np.random.seed(self.seed)
+            replacement_values = np.random.choice(allowed_values, size=repairs, replace=True)
+            result.loc[violation_mask, target_column] = replacement_values
+
+        return result, {"repaired": repairs}
+
+    def enforce_fixed_null_combinations(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce FIXED_NULL_COMBINATIONS constraint by fixing null patterns.
+
+        Args:
+            df: Input dataframe
+            action: Enforcement action
+
+        Returns:
+            Tuple of (modified_df, repair_stats)
+        """
+        params = action.params
+        columns = params.get("columns", [])
+        null_patterns = params.get("null_patterns", [])
+
+        if not columns:
+            return df, {"repaired": 0, "error": "No columns specified"}
+
+        if not null_patterns:
+            return df, {"repaired": 0, "error": "null_patterns cannot be empty"}
+
+        # Check if all columns exist
+        missing_cols = [col for col in columns if col not in df.columns]
+        if missing_cols:
+            return df, {"repaired": 0, "error": f"Missing columns: {missing_cols}"}
+
+        result = df.copy()
+        repairs = 0
+
+        # Convert null patterns to tuples for comparison
+        allowed_patterns = set()
+        for pattern in null_patterns:
+            if len(pattern) == len(columns):
+                allowed_patterns.add(tuple(pattern))
+
+        # Check each row's null pattern
+        for idx in result.index:
+            current_pattern = tuple(result.loc[idx, col] is None or pd.isna(result.loc[idx, col]) for col in columns)
+
+            if current_pattern not in allowed_patterns:
+                # Fix by applying the first allowed pattern
+                if allowed_patterns:
+                    target_pattern = next(iter(allowed_patterns))
+                    for i, col in enumerate(columns):
+                        if target_pattern[i]:
+                            # Should be null
+                            result.at[idx, col] = None
+                        else:
+                            # Should not be null - if it is, use a default value
+                            if pd.isna(result.at[idx, col]):
+                                # Use mode or first non-null value
+                                non_null_values = result[col].dropna()
+                                if not non_null_values.empty:
+                                    result.at[idx, col] = non_null_values.iloc[0]
+                                else:
+                                    result.at[idx, col] = "default"
+                    repairs += 1
+
+        return result, {"repaired": repairs}
+
+    def enforce_duplicate_policy(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce DUPLICATE_POLICY constraint by handling duplicates.
+
+        Args:
+            df: Input dataframe
+            action: Enforcement action
+
+        Returns:
+            Tuple of (modified_df, repair_stats)
+        """
+        params = action.params
+        columns = params.get("columns", [])
+        policy = params.get("policy", "keep_first")
+        max_duplicates = params.get("max_duplicates", 0)
+
+        if not columns:
+            return df, {"repaired": 0, "error": "No columns specified"}
+
+        # Check if all columns exist
+        missing_cols = [col for col in columns if col not in df.columns]
+        if missing_cols:
+            return df, {"repaired": 0, "error": f"Missing columns: {missing_cols}"}
+
+        result = df.copy()
+        initial_count = len(result)
+
+        # Apply duplicate policy
+        if policy == "keep_first":
+            result = result.drop_duplicates(subset=columns, keep='first')
+        elif policy == "keep_last":
+            result = result.drop_duplicates(subset=columns, keep='last')
+        elif policy == "remove_all":
+            # Remove all duplicates including the first occurrence
+            duplicated_mask = result.duplicated(subset=columns, keep=False)
+            result = result[~duplicated_mask]
+
+        # Check if we're within max_duplicates limit
+        remaining_duplicates = result.duplicated(subset=columns).sum()
+        if remaining_duplicates > max_duplicates:
+            # Need to remove more duplicates
+            excess = remaining_duplicates - max_duplicates
+            duplicate_mask = result.duplicated(subset=columns, keep='first')
+            duplicate_indices = result[duplicate_mask].index
+
+            if len(duplicate_indices) >= excess:
+                np.random.seed(self.seed)
+                remove_indices = np.random.choice(duplicate_indices, size=excess, replace=False)
+                result = result.drop(remove_indices)
+
+        repairs = initial_count - len(result)
+        return result, {"repaired": repairs}
+
+    def enforce_group_all_different(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce GROUP_ALL_DIFFERENT constraint - all rows in group differ across listed columns.
+
+        Args:
+            df: Input dataframe
+            action: Enforcement action
+
+        Returns:
+            Tuple of (modified_df, repair_stats)
+        """
+        params = action.params
+        groupby_columns = params.get("groupby", [])
+        target_columns = params.get("columns", [])
+
+        if not groupby_columns or not target_columns:
+            return df, {"repaired": 0, "error": "Missing groupby or target columns"}
+
+        # Ensure groupby_columns is a list
+        if isinstance(groupby_columns, str):
+            groupby_columns = [groupby_columns]
+
+        # Check if all columns exist
+        all_columns = groupby_columns + target_columns
+        missing_cols = [col for col in all_columns if col not in df.columns]
+        if missing_cols:
+            return df, {"repaired": 0, "error": f"Missing columns: {missing_cols}"}
+
+        result = df.copy()
+        repairs = 0
+
+        # For each group, ensure all rows have different values across target columns
+        for group_key, group_data in result.groupby(groupby_columns):
+            if len(group_data) <= 1:
+                continue
+
+            # Check for duplicates in target columns within this group
+            duplicated_mask = group_data.duplicated(subset=target_columns, keep=False)
+
+            if duplicated_mask.any():
+                # Find rows that need to be made different
+                duplicate_groups = group_data[duplicated_mask].groupby(target_columns)
+
+                for dup_values, dup_rows in duplicate_groups:
+                    if len(dup_rows) > 1:
+                        # Keep first row, modify others
+                        indices_to_modify = dup_rows.index[1:]
+
+                        for idx in indices_to_modify:
+                            # Try to make this row different by modifying target columns
+                            for col in target_columns:
+                                if col in df.columns:
+                                    current_val = result.at[idx, col]
+
+                                    # Generate unique values for this group
+                                    existing_values = set(group_data[col].values)
+
+                                    # Try to find a different value
+                                    if isinstance(current_val, str):
+                                        # For strings, append a suffix
+                                        counter = 1
+                                        new_val = f"{current_val}_v{counter}"
+                                        while new_val in existing_values:
+                                            counter += 1
+                                            new_val = f"{current_val}_v{counter}"
+                                        result.at[idx, col] = new_val
+                                    elif isinstance(current_val, (int, float)):
+                                        # For numbers, add small increments
+                                        new_val = current_val + 1
+                                        while new_val in existing_values:
+                                            new_val += 1
+                                        result.at[idx, col] = new_val
+
+                                    existing_values.add(result.at[idx, col])
+                                    repairs += 1
+                                    break  # Only modify one column per row
+
+        return result, {"repaired": repairs}
+
+    def enforce_at_least_one_true(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce AT_LEAST_ONE_TRUE constraint - row-sum >= 1 for binary columns.
+
+        Args:
+            df: Input dataframe
+            action: Enforcement action
+
+        Returns:
+            Tuple of (modified_df, repair_stats)
+        """
+        params = action.params
+        columns = params.get("columns", [])
+
+        if not columns:
+            return df, {"repaired": 0, "error": "No columns specified"}
+
+        # Check if all columns exist
+        missing_cols = [col for col in columns if col not in df.columns]
+        if missing_cols:
+            return df, {"repaired": 0, "error": f"Missing columns: {missing_cols}"}
+
+        result = df.copy()
+        repairs = 0
+
+        # For each row, ensure at least one column is True
+        for idx in result.index:
+            row_values = [result.at[idx, col] for col in columns]
+
+            # Convert to boolean and check if any is True
+            bool_values = [bool(val) for val in row_values]
+
+            if not any(bool_values):
+                # Set the first column to True
+                result.at[idx, columns[0]] = True
+                repairs += 1
+
+        return result, {"repaired": repairs}
+
+    def enforce_at_most_one_true(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce AT_MOST_ONE_TRUE constraint - row-sum <= 1 for binary columns.
+
+        Args:
+            df: Input dataframe
+            action: Enforcement action
+
+        Returns:
+            Tuple of (modified_df, repair_stats)
+        """
+        params = action.params
+        columns = params.get("columns", [])
+
+        if not columns:
+            return df, {"repaired": 0, "error": "No columns specified"}
+
+        # Check if all columns exist
+        missing_cols = [col for col in columns if col not in df.columns]
+        if missing_cols:
+            return df, {"repaired": 0, "error": f"Missing columns: {missing_cols}"}
+
+        result = df.copy()
+        repairs = 0
+
+        # For each row, ensure at most one column is True
+        for idx in result.index:
+            row_values = [result.at[idx, col] for col in columns]
+
+            # Convert to boolean and count True values
+            bool_values = [bool(val) for val in row_values]
+            true_count = sum(bool_values)
+
+            if true_count > 1:
+                # Keep only the first True, set others to False
+                found_first_true = False
+                for col in columns:
+                    if bool(result.at[idx, col]) and not found_first_true:
+                        found_first_true = True
+                    elif bool(result.at[idx, col]):
+                        result.at[idx, col] = False
+                        repairs += 1
+
+        return result, {"repaired": repairs}
+
+    def enforce_value_not_in_set(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce VALUE_NOT_IN_SET constraint - disallow listed values (blacklist).
+
+        Args:
+            df: Input dataframe
+            action: Enforcement action
+
+        Returns:
+            Tuple of (modified_df, repair_stats)
+        """
+        params = action.params
+        column = params.get("column")
+        disallowed_values = params.get("values", [])
+
+        if not column or not disallowed_values:
+            return df, {"repaired": 0, "error": "Missing column or disallowed values"}
+
+        if column not in df.columns:
+            return df, {"repaired": 0, "error": f"Column {column} not found"}
+
+        result = df.copy()
+        repairs = 0
+
+        # Find violations
+        violation_mask = result[column].isin(disallowed_values)
+
+        if violation_mask.any():
+            # Get all unique values in the column
+            all_values = set(result[column].unique())
+            allowed_values = all_values - set(disallowed_values)
+
+            if allowed_values:
+                # Replace disallowed values with random allowed values
+                for idx in result[violation_mask].index:
+                    current_val = result.at[idx, column]
+                    if current_val in disallowed_values:
+                        # Pick a random allowed value
+                        np.random.seed(self.seed + idx)
+                        new_val = np.random.choice(list(allowed_values))
+                        result.at[idx, column] = new_val
+                        repairs += 1
+            else:
+                # No allowed values available, use default
+                for idx in result[violation_mask].index:
+                    result.at[idx, column] = "allowed_value"
+                    repairs += 1
+
+        return result, {"repaired": repairs}
+
+    def enforce_length_pattern(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce LENGTH_PATTERN constraint - string length and optional prefix/suffix.
+
+        Args:
+            df: Input dataframe
+            action: Enforcement action
+
+        Returns:
+            Tuple of (modified_df, repair_stats)
+        """
+        params = action.params
+        column = params.get("column")
+        required_length = params.get("length")
+        prefix = params.get("prefix")
+        suffix = params.get("suffix")
+
+        if not column or required_length is None:
+            return df, {"repaired": 0, "error": "Missing column or length"}
+
+        if column not in df.columns:
+            return df, {"repaired": 0, "error": f"Column {column} not found"}
+
+        result = df.copy()
+        repairs = 0
+
+        for idx in result.index:
+            current_val = str(result.at[idx, column])
+            needs_repair = False
+
+            # Check length
+            if len(current_val) != required_length:
+                needs_repair = True
+
+            # Check prefix
+            if prefix and not current_val.startswith(prefix):
+                needs_repair = True
+
+            # Check suffix
+            if suffix and not current_val.endswith(suffix):
+                needs_repair = True
+
+            if needs_repair:
+                # Construct new value
+                new_val = ""
+
+                if prefix:
+                    new_val += prefix
+
+                # Calculate remaining length for middle part
+                remaining_length = required_length - len(prefix or "") - len(suffix or "")
+
+                if remaining_length > 0:
+                    # Use part of original value or pad with characters
+                    middle_part = current_val.replace(prefix or "", "").replace(suffix or "", "")
+                    if len(middle_part) >= remaining_length:
+                        new_val += middle_part[:remaining_length]
+                    else:
+                        new_val += middle_part + "X" * (remaining_length - len(middle_part))
+
+                if suffix:
+                    new_val += suffix
+
+                # Ensure exact length
+                if len(new_val) > required_length:
+                    new_val = new_val[:required_length]
+                elif len(new_val) < required_length:
+                    new_val += "X" * (required_length - len(new_val))
+
+                result.at[idx, column] = new_val
+                repairs += 1
+
+        return result, {"repaired": repairs}
+
+    def enforce_difference_bound(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce DIFFERENCE_BOUND constraint - min <= a - b <= max.
+
+        Args:
+            df: Input dataframe
+            action: Enforcement action
+
+        Returns:
+            Tuple of (modified_df, repair_stats)
+        """
+        params = action.params
+        col_a = params.get("a")
+        col_b = params.get("b")
+        min_diff = params.get("min")
+        max_diff = params.get("max")
+
+        if not all([col_a, col_b, min_diff is not None, max_diff is not None]):
+            return df, {"repaired": 0, "error": "Missing required parameters"}
+
+        missing_cols = [col for col in [col_a, col_b] if col not in df.columns]
+        if missing_cols:
+            return df, {"repaired": 0, "error": f"Missing columns: {missing_cols}"}
+
+        result = df.copy()
+        repairs = 0
+
+        for idx in result.index:
+            val_a = result.at[idx, col_a]
+            val_b = result.at[idx, col_b]
+
+            try:
+                diff = float(val_a) - float(val_b)
+
+                if diff < min_diff:
+                    # Adjust col_a to meet minimum difference
+                    result.at[idx, col_a] = float(val_b) + min_diff
+                    repairs += 1
+                elif diff > max_diff:
+                    # Adjust col_a to meet maximum difference
+                    result.at[idx, col_a] = float(val_b) + max_diff
+                    repairs += 1
+
+            except (ValueError, TypeError):
+                # Skip non-numeric values
+                continue
+
+        return result, {"repaired": repairs}
+
+    def enforce_time_gap_range(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce TIME_GAP_RANGE constraint - min_days <= end - start <= max_days.
+
+        Args:
+            df: Input dataframe
+            action: Enforcement action
+
+        Returns:
+            Tuple of (modified_df, repair_stats)
+        """
+        params = action.params
+        start_col = params.get("start")
+        end_col = params.get("end")
+        min_days = params.get("min_days", 0)
+        max_days = params.get("max_days", 365)
+
+        if not start_col or not end_col:
+            return df, {"repaired": 0, "error": "Missing start or end column"}
+
+        missing_cols = [col for col in [start_col, end_col] if col not in df.columns]
+        if missing_cols:
+            return df, {"repaired": 0, "error": f"Missing columns: {missing_cols}"}
+
+        result = df.copy()
+        repairs = 0
+
+        for idx in result.index:
+            try:
+                start_date = pd.to_datetime(result.at[idx, start_col])
+                end_date = pd.to_datetime(result.at[idx, end_col])
+
+                gap_days = (end_date - start_date).days
+
+                if gap_days < min_days:
+                    # Adjust end date to meet minimum gap
+                    new_end_date = start_date + pd.Timedelta(days=min_days)
+                    result.at[idx, end_col] = new_end_date
+                    repairs += 1
+                elif gap_days > max_days:
+                    # Adjust end date to meet maximum gap
+                    new_end_date = start_date + pd.Timedelta(days=max_days)
+                    result.at[idx, end_col] = new_end_date
+                    repairs += 1
+
+            except (ValueError, TypeError):
+                # Skip invalid dates
+                continue
+
+        return result, {"repaired": repairs}
+
+    def enforce_monotonic_within_group(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce MONOTONIC_WITHIN_GROUP constraint - column is monotonic within group.
+
+        Args:
+            df: Input dataframe
+            action: Enforcement action
+
+        Returns:
+            Tuple of (modified_df, repair_stats)
+        """
+        params = action.params
+        groupby_columns = params.get("groupby", [])
+        order_by = params.get("order_by")
+        column = params.get("column")
+        direction = params.get("direction", "nondecreasing")
+
+        if not groupby_columns or not order_by or not column:
+            return df, {"repaired": 0, "error": "Missing required parameters"}
+
+        # Ensure groupby_columns is a list
+        if isinstance(groupby_columns, str):
+            groupby_columns = [groupby_columns]
+
+        all_columns = groupby_columns + [order_by, column]
+        missing_cols = [col for col in all_columns if col not in df.columns]
+        if missing_cols:
+            return df, {"repaired": 0, "error": f"Missing columns: {missing_cols}"}
+
+        result = df.copy()
+        repairs = 0
+
+        # Process each group
+        for group_key, group_data in result.groupby(groupby_columns):
+            # Sort by order_by column
+            sorted_group = group_data.sort_values(order_by)
+
+            if len(sorted_group) <= 1:
+                continue
+
+            # Enforce monotonicity
+            indices = sorted_group.index.tolist()
+
+            for i in range(1, len(indices)):
+                current_idx = indices[i]
+                prev_idx = indices[i-1]
+
+                current_val = result.at[current_idx, column]
+                prev_val = result.at[prev_idx, column]
+
+                try:
+                    current_num = float(current_val)
+                    prev_num = float(prev_val)
+
+                    if direction == "nondecreasing" and current_num < prev_num:
+                        result.at[current_idx, column] = prev_val
+                        repairs += 1
+                    elif direction == "nonincreasing" and current_num > prev_num:
+                        result.at[current_idx, column] = prev_val
+                        repairs += 1
+
+                except (ValueError, TypeError):
+                    # Skip non-numeric values
+                    continue
+
+        return result, {"repaired": repairs}
+
+    def enforce_group_quota(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce GROUP_QUOTA constraint - per-group category min/max counts.
+
+        Args:
+            df: Input dataframe
+            action: Enforcement action
+
+        Returns:
+            Tuple of (modified_df, repair_stats)
+        """
+        params = action.params
+        groupby_columns = params.get("groupby", [])
+        column = params.get("column")
+        min_counts = params.get("min_counts", {})
+        max_counts = params.get("max_counts", {})
+
+        if not groupby_columns or not column:
+            return df, {"repaired": 0, "error": "Missing groupby or column"}
+
+        # Ensure groupby_columns is a list
+        if isinstance(groupby_columns, str):
+            groupby_columns = [groupby_columns]
+
+        all_columns = groupby_columns + [column]
+        missing_cols = [col for col in all_columns if col not in df.columns]
+        if missing_cols:
+            return df, {"repaired": 0, "error": f"Missing columns: {missing_cols}"}
+
+        result = df.copy()
+        repairs = 0
+
+        # Process each group
+        for group_key, group_data in result.groupby(groupby_columns):
+            group_indices = group_data.index
+
+            # Count current category distribution
+            category_counts = group_data[column].value_counts().to_dict()
+
+            # Enforce minimum counts
+            for category, min_count in min_counts.items():
+                current_count = category_counts.get(category, 0)
+
+                if current_count < min_count:
+                    # Need to add more of this category
+                    needed = min_count - current_count
+
+                    # Find rows to modify (prefer rows with other categories)
+                    other_category_mask = group_data[column] != category
+                    if other_category_mask.any():
+                        candidates = group_data[other_category_mask].index
+
+                        # Randomly select rows to change
+                        np.random.seed(self.seed)
+                        if len(candidates) >= needed:
+                            to_change = np.random.choice(candidates, size=needed, replace=False)
+                        else:
+                            to_change = candidates
+
+                        for idx in to_change:
+                            result.at[idx, column] = category
+                            repairs += 1
+
+            # Enforce maximum counts (remove excess)
+            updated_counts = result[result.index.isin(group_indices)][column].value_counts().to_dict()
+
+            for category, max_count in max_counts.items():
+                current_count = updated_counts.get(category, 0)
+
+                if current_count > max_count:
+                    # Need to remove excess of this category
+                    excess = current_count - max_count
+
+                    # Find rows with this category
+                    category_mask = (result.index.isin(group_indices)) & (result[column] == category)
+                    candidates = result[category_mask].index
+
+                    if len(candidates) >= excess:
+                        # Randomly select rows to change to other categories
+                        np.random.seed(self.seed)
+                        to_change = np.random.choice(candidates, size=excess, replace=False)
+
+                        # Find alternative categories
+                        other_categories = [cat for cat in category_counts.keys() if cat != category]
+                        if other_categories:
+                            for idx in to_change:
+                                new_category = np.random.choice(other_categories)
+                                result.at[idx, column] = new_category
+                                repairs += 1
+
+        return result, {"repaired": repairs}
+
+    def enforce_precision_step(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce PRECISION_STEP constraint - decimal precision limit or step size.
+
+        Args:
+            df: Input dataframe
+            action: Enforcement action
+
+        Returns:
+            Tuple of (modified_df, repair_stats)
+        """
+        params = action.params
+        column = params.get("column")
+        decimals = params.get("decimals")
+        step = params.get("step")
+
+        if not column:
+            return df, {"repaired": 0, "error": "Missing column"}
+
+        if column not in df.columns:
+            return df, {"repaired": 0, "error": f"Column {column} not found"}
+
+        result = df.copy()
+        repairs = 0
+
+        for idx in result.index:
+            try:
+                current_val = float(result.at[idx, column])
+                new_val = current_val
+
+                # Apply step constraint
+                if step is not None and step > 0:
+                    new_val = round(current_val / step) * step
+
+                # Apply decimal precision constraint
+                if decimals is not None:
+                    new_val = round(new_val, decimals)
+
+                if new_val != current_val:
+                    result.at[idx, column] = new_val
+                    repairs += 1
+
+            except (ValueError, TypeError):
+                # Skip non-numeric values
+                continue
+
+        return result, {"repaired": repairs}
+
+    def enforce_sum_equals(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce SUM_EQUALS constraint - sum of columns equals target column."""
+        params = action.params
+        sum_columns = params["sum_columns"]
+        target_column = params["target_column"]
+        tolerance = params.get("tolerance", 1e-6)
+
+        # Validate columns exist
+        missing_cols = [col for col in sum_columns + [target_column] if col not in df.columns]
+        if missing_cols:
+            return df, {"repaired": 0, "error": f"Missing columns: {missing_cols}"}
+
+        result = df.copy()
+        repairs = 0
+
+        # Calculate sum of specified columns
+        sum_values = result[sum_columns].sum(axis=1, skipna=True)
+        target_values = pd.to_numeric(result[target_column], errors='coerce')
+
+        # Find violations (where sum != target within tolerance)
+        violations_mask = (abs(sum_values - target_values) > tolerance) & target_values.notna()
+        repairs = violations_mask.sum()
+
+        if repairs > 0:
+            # Repair by setting target column to calculated sum
+            result.loc[violations_mask, target_column] = sum_values[violations_mask]
+
+        return result, {
+            "repaired": repairs,
+            "constraint": "SUM_EQUALS",
+            "details": f"Fixed {repairs} sum mismatches (tolerance: {tolerance})"
+        }
+
+    def enforce_group_sum_equals(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce GROUP_SUM_EQUALS constraint - group-wise sum relationships."""
+        params = action.params
+        groupby_columns = params["groupby_columns"]
+        sum_columns = params["sum_columns"]
+        target_column = params["target_column"]
+        tolerance = params.get("tolerance", 1e-6)
+
+        # Validate columns exist
+        all_columns = groupby_columns + sum_columns + [target_column]
+        missing_cols = [col for col in all_columns if col not in df.columns]
+        if missing_cols:
+            return df, {"repaired": 0, "error": f"Missing columns: {missing_cols}"}
+
+        result = df.copy()
+        repairs = 0
+
+        # Group and calculate sums
+        for group_values, group_df in result.groupby(groupby_columns):
+            group_indices = group_df.index
+
+            # Calculate sum within group
+            group_sum = group_df[sum_columns].sum(axis=1, skipna=True)
+            target_values = pd.to_numeric(group_df[target_column], errors='coerce')
+
+            # Find violations within this group
+            violations_mask = (abs(group_sum - target_values) > tolerance) & target_values.notna()
+            group_repairs = violations_mask.sum()
+
+            if group_repairs > 0:
+                # Repair by setting target to calculated group sum
+                violation_indices = group_indices[violations_mask]
+                result.loc[violation_indices, target_column] = group_sum[violations_mask].values
+                repairs += group_repairs
+
+        return result, {
+            "repaired": repairs,
+            "constraint": "GROUP_SUM_EQUALS",
+            "details": f"Fixed {repairs} group sum mismatches (tolerance: {tolerance})"
+        }
+
+    def enforce_lag_relation_within_group(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce LAG_RELATION_WITHIN_GROUP constraint - relationships between current and lagged values."""
+        params = action.params
+        groupby_columns = params["groupby_columns"]
+        target_column = params["target_column"]
+        lag = params.get("lag", 1)
+        operation = params.get("operation", "ge")  # ge, le, gt, lt, eq
+
+        # Validate columns exist
+        all_columns = groupby_columns + [target_column]
+        missing_cols = [col for col in all_columns if col not in df.columns]
+        if missing_cols:
+            return df, {"repaired": 0, "error": f"Missing columns: {missing_cols}"}
+
+        result = df.copy()
+        repairs = 0
+
+        # Process each group
+        for group_values, group_df in result.groupby(groupby_columns):
+            if len(group_df) <= lag:
+                continue  # Skip groups too small for lag operation
+
+            group_indices = group_df.index
+            current_values = pd.to_numeric(group_df[target_column], errors='coerce')
+
+            # Calculate lagged values
+            lagged_values = current_values.shift(lag)
+
+            # Skip NaN values in lag comparison
+            valid_mask = current_values.notna() & lagged_values.notna()
+
+            if not valid_mask.any():
+                continue
+
+            # Apply operation check
+            if operation == "ge":
+                violations = (current_values < lagged_values) & valid_mask
+            elif operation == "le":
+                violations = (current_values > lagged_values) & valid_mask
+            elif operation == "gt":
+                violations = (current_values <= lagged_values) & valid_mask
+            elif operation == "lt":
+                violations = (current_values >= lagged_values) & valid_mask
+            elif operation == "eq":
+                violations = (current_values != lagged_values) & valid_mask
+            else:
+                continue
+
+            group_repairs = violations.sum()
+
+            if group_repairs > 0:
+                # Repair by adjusting current values to satisfy relation
+                violation_indices = group_indices[violations]
+
+                for idx in violation_indices:
+                    lag_idx_position = group_indices.get_loc(idx) - lag
+                    if lag_idx_position >= 0:
+                        lag_idx = group_indices[lag_idx_position]
+                        lag_value = result.loc[lag_idx, target_column]
+
+                        if pd.notna(lag_value):
+                            if operation == "ge":
+                                result.loc[idx, target_column] = lag_value
+                            elif operation == "le":
+                                result.loc[idx, target_column] = lag_value
+                            elif operation == "gt":
+                                result.loc[idx, target_column] = lag_value + 0.01  # Small increment
+                            elif operation == "lt":
+                                result.loc[idx, target_column] = lag_value - 0.01  # Small decrement
+                            elif operation == "eq":
+                                result.loc[idx, target_column] = lag_value
+
+                repairs += group_repairs
+
+        return result, {
+            "repaired": repairs,
+            "constraint": "LAG_RELATION_WITHIN_GROUP",
+            "details": f"Fixed {repairs} lag relation violations (operation: {operation}, lag: {lag})"
+        }
+
+    def enforce_chained_inequality(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce CHAINED_INEQUALITY constraint - chained inequalities across multiple columns."""
+        params = action.params
+        columns = params["columns"]
+        strict = params.get("strict", False)
+
+        # Validate columns exist
+        missing_cols = [col for col in columns if col not in df.columns]
+        if missing_cols:
+            return df, {"repaired": 0, "error": f"Missing columns: {missing_cols}"}
+
+        if len(columns) < 2:
+            return df, {"repaired": 0, "error": "Need at least 2 columns for chained inequality"}
+
+        result = df.copy()
+        repairs = 0
+
+        # Convert all columns to numeric
+        numeric_data = {}
+        for col in columns:
+            numeric_data[col] = pd.to_numeric(result[col], errors='coerce')
+
+        # Check and repair chain violations row by row
+        for idx in result.index:
+            row_values = [numeric_data[col].loc[idx] for col in columns]
+
+            # Skip rows with NaN values
+            if any(pd.isna(val) for val in row_values):
+                continue
+
+            # Check if chain is violated
+            violation_found = False
+            for i in range(len(row_values) - 1):
+                if strict:
+                    if row_values[i] >= row_values[i + 1]:
+                        violation_found = True
+                        break
+                else:
+                    if row_values[i] > row_values[i + 1]:
+                        violation_found = True
+                        break
+
+            if violation_found:
+                # Repair by creating a proper chain
+                # Start with the first value and create increasing sequence
+                base_value = row_values[0]
+                increment = 0.01 if strict else 0.0
+
+                for i, col in enumerate(columns):
+                    if i == 0:
+                        continue  # Keep first value as is
+
+                    new_value = base_value + (i * increment) + (i * 0.1)  # Small increments
+                    result.loc[idx, col] = new_value
+
+                repairs += 1
+
+        return result, {
+            "repaired": repairs,
+            "constraint": "CHAINED_INEQUALITY",
+            "details": f"Fixed {repairs} chain violations (strict: {strict})"
+        }
+
 
 class PostProcessor:
     """10-stage post-processing engine for constraint enforcement."""
@@ -920,6 +2119,46 @@ class PostProcessor:
             modified_subset, stats = self.enforcer.enforce_not_null(subset_df, action)
         elif action.constraint_name == "RATIO_BOUND":
             modified_subset, stats = self.enforcer.enforce_ratio_bound(subset_df, action)
+        elif action.constraint_name == "CATEGORY_MAP":
+            modified_subset, stats = self.enforcer.enforce_category_map(subset_df, action)
+        elif action.constraint_name == "GLOBAL_PROPORTION_HARD":
+            modified_subset, stats = self.enforcer.enforce_global_proportion_hard(subset_df, action)
+        elif action.constraint_name == "COVERAGE_REQUIRED":
+            modified_subset, stats = self.enforcer.enforce_coverage_required(subset_df, action)
+        elif action.constraint_name == "GROUP_EXISTS_IN_SET":
+            modified_subset, stats = self.enforcer.enforce_group_exists_in_set(subset_df, action)
+        elif action.constraint_name == "FIXED_NULL_COMBINATIONS":
+            modified_subset, stats = self.enforcer.enforce_fixed_null_combinations(subset_df, action)
+        elif action.constraint_name == "DUPLICATE_POLICY":
+            modified_subset, stats = self.enforcer.enforce_duplicate_policy(subset_df, action)
+        elif action.constraint_name == "GROUP_ALL_DIFFERENT":
+            modified_subset, stats = self.enforcer.enforce_group_all_different(subset_df, action)
+        elif action.constraint_name == "AT_LEAST_ONE_TRUE":
+            modified_subset, stats = self.enforcer.enforce_at_least_one_true(subset_df, action)
+        elif action.constraint_name == "AT_MOST_ONE_TRUE":
+            modified_subset, stats = self.enforcer.enforce_at_most_one_true(subset_df, action)
+        elif action.constraint_name == "VALUE_NOT_IN_SET":
+            modified_subset, stats = self.enforcer.enforce_value_not_in_set(subset_df, action)
+        elif action.constraint_name == "LENGTH_PATTERN":
+            modified_subset, stats = self.enforcer.enforce_length_pattern(subset_df, action)
+        elif action.constraint_name == "DIFFERENCE_BOUND":
+            modified_subset, stats = self.enforcer.enforce_difference_bound(subset_df, action)
+        elif action.constraint_name == "TIME_GAP_RANGE":
+            modified_subset, stats = self.enforcer.enforce_time_gap_range(subset_df, action)
+        elif action.constraint_name == "MONOTONIC_WITHIN_GROUP":
+            modified_subset, stats = self.enforcer.enforce_monotonic_within_group(subset_df, action)
+        elif action.constraint_name == "GROUP_QUOTA":
+            modified_subset, stats = self.enforcer.enforce_group_quota(subset_df, action)
+        elif action.constraint_name == "PRECISION_STEP":
+            modified_subset, stats = self.enforcer.enforce_precision_step(subset_df, action)
+        elif action.constraint_name == "SUM_EQUALS":
+            modified_subset, stats = self.enforcer.enforce_sum_equals(subset_df, action)
+        elif action.constraint_name == "GROUP_SUM_EQUALS":
+            modified_subset, stats = self.enforcer.enforce_group_sum_equals(subset_df, action)
+        elif action.constraint_name == "LAG_RELATION_WITHIN_GROUP":
+            modified_subset, stats = self.enforcer.enforce_lag_relation_within_group(subset_df, action)
+        elif action.constraint_name == "CHAINED_INEQUALITY":
+            modified_subset, stats = self.enforcer.enforce_chained_inequality(subset_df, action)
         else:
             # Unsupported constraint for now
             return df, {"repaired": 0, "note": f"Unsupported constraint: {action.constraint_name}"}

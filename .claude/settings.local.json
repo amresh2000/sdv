@@ -11,7 +11,10 @@
       "Bash(sdv-pipeline check:*)",
       "Bash(sdv-pipeline profile:*)",
       "Bash(sdv-pipeline:*)",
-      "Bash(python:*)"
+      "Bash(python:*)",
+      "Bash(tree:*)",
+      "Bash(find:*)",
+      "Bash(rm:*)"
     ],
     "deny": [],
     "ask": []

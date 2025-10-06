@@ -1,5 +1,5 @@
 {
-  "registry_version": "1.0.0",
+  "registry_version": "1.1.0",
   "constraints": [
     {
       "name": "INEQUALITY",
@@ -10,6 +10,7 @@
       },
       "mode": "SDV",
       "stage": 2,
+      "class_or_fn": "sdv.constraints.Inequality",
       "description": "Enforce low <= high (or strict <)"
     },
     {
@@ -160,6 +161,16 @@
       "mode": "CUSTOM",
       "stage": 6,
       "description": "Within group, listed columns are all distinct"
+    },
+    {
+      "name": "GROUP_SAME_VALUES",
+      "params": {
+        "groupby_columns": {"type": "array", "items": {"type": "string"}, "description": "Columns to group by"},
+        "target_columns": {"type": "array", "items": {"type": "string"}, "description": "Columns that must have same values within each group"}
+      },
+      "mode": "CUSTOM",
+      "stage": 6,
+      "description": "Enforce same values within groups for specified columns"
     },
     {
       "name": "GROUP_EXISTS_IN_SET",

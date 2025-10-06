@@ -1,0 +1,1031 @@
+{
+  "registry_version": "1.3.0",
+  "constraints": [
+    {
+      "name": "INEQUALITY",
+      "params": {
+        "low": {
+          "type": "string",
+          "description": "Column name for lower bound"
+        },
+        "high": {
+          "type": "string",
+          "description": "Column name for upper bound"
+        },
+        "strict": {
+          "type": "boolean",
+          "description": "Use strict inequality (<)",
+          "default": false
+        }
+      },
+      "implementation": "sdv_builtin",
+      "stage": 2,
+      "class_or_fn": "sdv.constraints.Inequality",
+      "description": "Enforce low <= high (or strict <)",
+      "mode": "SDV"
+    },
+    {
+      "name": "RANGE_CONST",
+      "params": {
+        "column": {
+          "type": "string",
+          "description": "Column name"
+        },
+        "min": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "description": "Minimum value"
+        },
+        "max": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "description": "Maximum value"
+        }
+      },
+      "implementation": "sdv_builtin",
+      "stage": 1,
+      "class_or_fn": "sdv.constraints.ScalarRange",
+      "description": "Enforce min <= column <= max with constants",
+      "mode": "SDV"
+    },
+    {
+      "name": "UNIQUE",
+      "params": {
+        "column": {
+          "type": "string",
+          "description": "Column name"
+        }
+      },
+      "implementation": "sdv_builtin",
+      "stage": 6,
+      "class_or_fn": "sdv.constraints.Unique",
+      "description": "Enforce column values are globally unique",
+      "mode": "SDV"
+    },
+    {
+      "name": "UNIQUE_COMBINATIONS",
+      "params": {
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Column names"
+        }
+      },
+      "implementation": "sdv_builtin",
+      "stage": 6,
+      "class_or_fn": "sdv.constraints.UniqueCombinations",
+      "description": "Enforce tuple across columns is globally unique",
+      "mode": "SDV"
+    },
+    {
+      "name": "FIXED_COMBINATIONS",
+      "params": {
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Column names"
+        }
+      },
+      "implementation": "sdv_builtin",
+      "stage": 5,
+      "class_or_fn": "sdv.constraints.FixedCombinations",
+      "description": "Only allow value combinations seen in training",
+      "mode": "SDV"
+    },
+    {
+      "name": "FIXED_INCREMENTS",
+      "params": {
+        "column": {
+          "type": "string",
+          "description": "Column name"
+        },
+        "increment": {
+          "type": "number",
+          "description": "Increment value"
+        }
+      },
+      "implementation": "postprocessor",
+      "stage": 7,
+      "class_or_fn": "sdv_pipeline.core.post_processor.ConstraintEnforcer.enforce_fixed_increments",
+      "description": "Values must be multiples of increment",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "ONE_HOT_ENCODING",
+      "params": {
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Column names"
+        },
+        "exactly_one": {
+          "type": "boolean",
+          "description": "Exactly one true value",
+          "default": true
+        }
+      },
+      "implementation": "postprocessor",
+      "stage": 4,
+      "class_or_fn": "sdv_pipeline.core.post_processor.ConstraintEnforcer.enforce_one_hot_encoding",
+      "description": "Binary columns form a one-hot group",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "SIGN_CONSTRAINT",
+      "params": {
+        "column": {
+          "type": "string",
+          "description": "Column name"
+        },
+        "sign": {
+          "type": "string",
+          "enum": [
+            "nonneg",
+            "nonpos",
+            "pos"
+          ],
+          "description": "Sign constraint"
+        }
+      },
+      "implementation": "postprocessor",
+      "stage": 1,
+      "class_or_fn": "sdv_pipeline.core.post_processor.ConstraintEnforcer.enforce_sign_constraint",
+      "description": "Values must satisfy sign constraint",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "COMPOSITE_KEY",
+      "params": {
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Column names"
+        }
+      },
+      "implementation": "alias",
+      "stage": 6,
+      "class_or_fn": "UNIQUE_COMBINATIONS",
+      "description": "Multi-column primary key uniqueness (alias for UNIQUE_COMBINATIONS)",
+      "mode": "ALIAS"
+    },
+    {
+      "name": "RANGE_BETWEEN_COLS",
+      "params": {
+        "low": {
+          "type": "string",
+          "description": "Low column name"
+        },
+        "mid": {
+          "type": "string",
+          "description": "Mid column name"
+        },
+        "high": {
+          "type": "string",
+          "description": "High column name"
+        },
+        "strict": {
+          "type": "boolean",
+          "description": "Use strict inequality",
+          "default": false
+        }
+      },
+      "implementation": "alias",
+      "stage": 2,
+      "class_or_fn": "INEQUALITY",
+      "description": "low <= mid <= high (alias for two INEQUALITY blocks)",
+      "mode": "ALIAS"
+    },
+    {
+      "name": "INEQUALITY_PROG",
+      "params": {
+        "low": {
+          "type": "string",
+          "description": "Column name for lower bound"
+        },
+        "high": {
+          "type": "string",
+          "description": "Column name for upper bound"
+        },
+        "strict": {
+          "type": "boolean",
+          "description": "Use strict inequality",
+          "default": false
+        },
+        "epsilon": {
+          "type": "number",
+          "description": "Epsilon for strict inequality",
+          "default": 1e-06
+        }
+      },
+      "implementation": "programmable",
+      "stage": 2,
+      "class_or_fn": "sdv_pipeline.core.programmable_constraints.InequalityConstraint",
+      "description": "Programmable inequality constraint with transform/reverse_transform",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "SUM_EQUALS",
+      "params": {
+        "sum_columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Columns to sum"
+        },
+        "target_column": {
+          "type": "string",
+          "description": "Column that should equal the sum"
+        },
+        "tolerance": {
+          "type": "number",
+          "description": "Tolerance for floating point comparison",
+          "default": 1e-06
+        }
+      },
+      "implementation": "programmable",
+      "stage": 3,
+      "class_or_fn": "sdv_pipeline.core.programmable_constraints.SumEqualsConstraint",
+      "description": "Enforce sum of columns equals target column",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "REGEX_MATCH",
+      "params": {
+        "column": {
+          "type": "string",
+          "description": "Column name"
+        },
+        "pattern": {
+          "type": "string",
+          "description": "Regex pattern to match"
+        }
+      },
+      "implementation": "programmable",
+      "stage": 1,
+      "class_or_fn": "sdv_pipeline.core.programmable_constraints.RegexMatchConstraint",
+      "description": "Enforce regex pattern matching through structured generation",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "PRECISION_STEP",
+      "params": {
+        "column": {
+          "type": "string",
+          "description": "Column name"
+        },
+        "decimals": {
+          "type": "integer",
+          "description": "Number of decimal places",
+          "minimum": 0
+        },
+        "step": {
+          "type": "number",
+          "description": "Step size for values",
+          "minimum": 0
+        }
+      },
+      "implementation": "programmable",
+      "stage": 7,
+      "class_or_fn": "sdv_pipeline.core.programmable_constraints.PrecisionStepConstraint",
+      "description": "Enforce decimal precision and step constraints",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "SIGN_CONSTRAINT_PROG",
+      "params": {
+        "column": {
+          "type": "string",
+          "description": "Column name"
+        },
+        "sign": {
+          "type": "string",
+          "enum": [
+            "pos",
+            "neg",
+            "nonneg",
+            "nonpos"
+          ],
+          "description": "Sign constraint type"
+        }
+      },
+      "implementation": "programmable",
+      "stage": 1,
+      "class_or_fn": "sdv_pipeline.core.programmable_constraints.SignConstraint",
+      "description": "Programmable sign constraints (positive, negative, non-negative, non-positive)",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "RANGE_CONST_PROG",
+      "params": {
+        "column": {
+          "type": "string",
+          "description": "Column name"
+        },
+        "min": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "description": "Minimum value"
+        },
+        "max": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "description": "Maximum value"
+        }
+      },
+      "implementation": "programmable",
+      "stage": 1,
+      "class_or_fn": "sdv_pipeline.core.programmable_constraints.RangeConstConstraint",
+      "description": "Programmable min/max range constraints with transform/reverse_transform",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "CO_OCCURRENCE",
+      "params": {
+        "condition_column": {
+          "type": "string",
+          "description": "Column name for condition"
+        },
+        "condition_value": {
+          "description": "Value that triggers the constraint"
+        },
+        "target_column": {
+          "type": "string",
+          "description": "Column that must have target_value when condition is met"
+        },
+        "target_value": {
+          "description": "Required value in target column"
+        }
+      },
+      "implementation": "programmable",
+      "stage": 3,
+      "class_or_fn": "sdv_pipeline.core.programmable_constraints.CoOccurrenceConstraint",
+      "description": "Enforce conditional logic: if condition A then condition B",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "CATEGORY_MAP",
+      "params": {
+        "driver_column": {
+          "type": "string",
+          "description": "Column that drives the mapping"
+        },
+        "dependent_column": {
+          "type": "string",
+          "description": "Column that depends on driver"
+        },
+        "category_map": {
+          "type": "object",
+          "description": "Dictionary mapping driver values to dependent values"
+        }
+      },
+      "implementation": "programmable",
+      "stage": 3,
+      "class_or_fn": "sdv_pipeline.core.programmable_constraints.CategoryMapConstraint",
+      "description": "Enforce categorical dependencies through mapping",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "GROUP_CARDINALITY",
+      "params": {
+        "groupby_columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Columns to group by"
+        },
+        "cardinality": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Target number of rows per group"
+        },
+        "id_column": {
+          "type": "string",
+          "description": "Column to regenerate IDs for"
+        },
+        "id_template": {
+          "type": "string",
+          "default": "{group}-{seq:04d}",
+          "description": "Template for ID generation"
+        }
+      },
+      "implementation": "programmable",
+      "stage": 6,
+      "class_or_fn": "sdv_pipeline.core.group_constraints.GroupCardinalityConstraint",
+      "description": "Enforce fixed cardinality per group with ID regeneration",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "GROUP_DISTINCT",
+      "params": {
+        "groupby_columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Columns to group by"
+        },
+        "target_column": {
+          "type": "string",
+          "description": "Column that must have unique values within each group"
+        }
+      },
+      "implementation": "programmable",
+      "stage": 6,
+      "class_or_fn": "sdv_pipeline.core.group_constraints.GroupDistinctConstraint",
+      "description": "Enforce unique values within groups",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "GROUP_EXISTS_IN_SET",
+      "params": {
+        "groupby_columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Columns to group by"
+        },
+        "target_column": {
+          "type": "string",
+          "description": "Column to validate"
+        },
+        "allowed_values": {
+          "type": "array",
+          "description": "List of allowed values for the target column"
+        }
+      },
+      "implementation": "programmable",
+      "stage": 5,
+      "class_or_fn": "sdv_pipeline.core.group_constraints.GroupExistsInSetConstraint",
+      "description": "Ensure all values in target column exist in allowed set",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "GROUP_SUM_EQUALS",
+      "params": {
+        "groupby_columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Columns to group by"
+        },
+        "sum_columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Columns to sum within each group"
+        },
+        "target_column": {
+          "type": "string",
+          "description": "Column that should equal the group sum"
+        },
+        "tolerance": {
+          "type": "number",
+          "default": 1e-06,
+          "description": "Tolerance for floating point comparison"
+        }
+      },
+      "implementation": "programmable",
+      "stage": 6,
+      "class_or_fn": "sdv_pipeline.core.group_constraints.GroupSumEqualsConstraint",
+      "description": "Enforce group-wise sum relationships",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "GROUP_SAME_VALUES",
+      "params": {
+        "groupby_columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Columns to group by"
+        },
+        "target_columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Columns that must have same values within each group"
+        }
+      },
+      "implementation": "postprocessor",
+      "stage": 6,
+      "description": "Enforce same values within groups for specified columns",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "MONOTONIC_WITHIN_GROUP",
+      "params": {
+        "groupby_columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Columns to group by"
+        },
+        "target_column": {
+          "type": "string",
+          "description": "Column that must be monotonic within groups"
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "ascending",
+            "descending"
+          ],
+          "default": "ascending",
+          "description": "Direction of monotonicity"
+        }
+      },
+      "implementation": "programmable",
+      "stage": 6,
+      "class_or_fn": "sdv_pipeline.core.group_constraints.MonotonicWithinGroupConstraint",
+      "description": "Enforce monotonic ordering within groups",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "LAG_RELATION_WITHIN_GROUP",
+      "params": {
+        "groupby_columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Columns to group by"
+        },
+        "target_column": {
+          "type": "string",
+          "description": "Column to apply lag relation to"
+        },
+        "lag": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1,
+          "description": "Number of periods to lag"
+        },
+        "operation": {
+          "type": "string",
+          "enum": [
+            "ge",
+            "le",
+            "gt",
+            "lt",
+            "eq"
+          ],
+          "default": "ge",
+          "description": "Comparison operation"
+        }
+      },
+      "implementation": "programmable",
+      "stage": 6,
+      "class_or_fn": "sdv_pipeline.core.group_constraints.LagRelationWithinGroupConstraint",
+      "description": "Enforce relationships between current and lagged values within groups",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "SELF_REFERENTIAL_HIERARCHY",
+      "params": {
+        "child_column": {
+          "type": "string",
+          "description": "Column containing child IDs"
+        },
+        "parent_column": {
+          "type": "string",
+          "description": "Column containing parent IDs"
+        },
+        "max_depth": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 10,
+          "description": "Maximum hierarchy depth"
+        }
+      },
+      "implementation": "programmable",
+      "stage": 8,
+      "class_or_fn": "sdv_pipeline.core.hierarchy_constraints.SelfReferentialHierarchyConstraint",
+      "description": "Enforce valid parent-child relationships without cycles",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "HIERARCHY_DEPTH_CAP",
+      "params": {
+        "child_column": {
+          "type": "string",
+          "description": "Column containing child IDs"
+        },
+        "parent_column": {
+          "type": "string",
+          "description": "Column containing parent IDs"
+        },
+        "level_column": {
+          "type": "string",
+          "description": "Column containing hierarchy level"
+        },
+        "max_depth": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Maximum allowed hierarchy depth"
+        }
+      },
+      "implementation": "programmable",
+      "stage": 8,
+      "class_or_fn": "sdv_pipeline.core.hierarchy_constraints.HierarchyDepthCapConstraint",
+      "description": "Enforce maximum hierarchy depth with explicit level tracking",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "TIME_GAP_RANGE",
+      "params": {
+        "date_column": {
+          "type": "string",
+          "description": "Date/datetime column to analyze"
+        },
+        "groupby_columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Columns to group by"
+        },
+        "min_gap_days": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Minimum gap in days"
+        },
+        "max_gap_days": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 365,
+          "description": "Maximum gap in days"
+        }
+      },
+      "implementation": "programmable",
+      "stage": 2,
+      "class_or_fn": "sdv_pipeline.core.hierarchy_constraints.TimeGapRangeConstraint",
+      "description": "Enforce temporal gaps within reasonable ranges",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "CHAINED_INEQUALITY",
+      "params": {
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 2,
+          "description": "Columns in order of inequality chain"
+        },
+        "strict": {
+          "type": "boolean",
+          "default": false,
+          "description": "Use strict inequality"
+        }
+      },
+      "implementation": "programmable",
+      "stage": 2,
+      "class_or_fn": "sdv_pipeline.core.hierarchy_constraints.ChainedInequalityConstraint",
+      "description": "Enforce chained inequalities across multiple columns",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "GLOBAL_PROPORTION_HARD",
+      "params": {
+        "column": {
+          "type": "string",
+          "description": "Column to enforce proportions on"
+        },
+        "proportions": {
+          "type": "object",
+          "description": "Dictionary mapping values to target proportions"
+        },
+        "tolerance": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 0.01,
+          "description": "Tolerance for proportion matching"
+        },
+        "strategy": {
+          "type": "string",
+          "enum": [
+            "proportional",
+            "random",
+            "systematic"
+          ],
+          "default": "proportional",
+          "description": "Adjustment strategy"
+        }
+      },
+      "implementation": "programmable",
+      "stage": 9,
+      "class_or_fn": "sdv_pipeline.core.global_constraints.GlobalProportionHardConstraint",
+      "description": "Enforce exact proportional distribution across the dataset",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "COVERAGE_REQUIRED",
+      "params": {
+        "column": {
+          "type": "string",
+          "description": "Column to check coverage for"
+        },
+        "required_values": {
+          "type": "array",
+          "description": "List of values that must be present"
+        },
+        "min_coverage": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 1.0,
+          "description": "Minimum fraction of required values that must be present"
+        }
+      },
+      "implementation": "programmable",
+      "stage": 9,
+      "class_or_fn": "sdv_pipeline.core.global_constraints.CoverageRequiredConstraint",
+      "description": "Ensure required values are covered in the dataset",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "FIXED_NULL_COMBINATIONS",
+      "params": {
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Columns to enforce null patterns on"
+        },
+        "null_patterns": {
+          "type": "array",
+          "description": "List of allowed null patterns"
+        }
+      },
+      "implementation": "programmable",
+      "stage": 5,
+      "class_or_fn": "sdv_pipeline.core.global_constraints.FixedNullCombinationsConstraint",
+      "description": "Enforce specific null value patterns across columns",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "DUPLICATE_POLICY",
+      "params": {
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Columns to define duplicates"
+        },
+        "policy": {
+          "type": "string",
+          "enum": [
+            "keep_first",
+            "keep_last",
+            "remove_all"
+          ],
+          "default": "keep_first",
+          "description": "Policy for handling duplicates"
+        },
+        "max_duplicates": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "description": "Maximum allowed duplicate count"
+        }
+      },
+      "implementation": "programmable",
+      "stage": 10,
+      "class_or_fn": "sdv_pipeline.core.global_constraints.DuplicatePolicyConstraint",
+      "description": "Enforce duplicate handling policies",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "GROUP_ALL_DIFFERENT",
+      "params": {
+        "groupby_columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Columns to group by"
+        },
+        "target_columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Columns that must be different within each group"
+        }
+      },
+      "implementation": "postprocessor",
+      "stage": 6,
+      "class_or_fn": "sdv_pipeline.core.post_processor.ConstraintEnforcer.enforce_group_all_different",
+      "description": "Enforce unique combinations within groups across specified columns",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "AT_LEAST_ONE_TRUE",
+      "params": {
+        "binary_columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Binary columns where at least one must be true"
+        }
+      },
+      "implementation": "postprocessor",
+      "stage": 4,
+      "class_or_fn": "sdv_pipeline.core.post_processor.ConstraintEnforcer.enforce_at_least_one_true",
+      "description": "Enforce that at least one binary column is true per row",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "AT_MOST_ONE_TRUE",
+      "params": {
+        "binary_columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Binary columns where at most one can be true"
+        }
+      },
+      "implementation": "postprocessor",
+      "stage": 4,
+      "class_or_fn": "sdv_pipeline.core.post_processor.ConstraintEnforcer.enforce_at_most_one_true",
+      "description": "Enforce that at most one binary column is true per row",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "VALUE_NOT_IN_SET",
+      "params": {
+        "target_column": {
+          "type": "string",
+          "description": "Column to validate"
+        },
+        "forbidden_values": {
+          "type": "array",
+          "description": "List of forbidden values (blacklist)"
+        }
+      },
+      "implementation": "postprocessor",
+      "stage": 1,
+      "class_or_fn": "sdv_pipeline.core.post_processor.ConstraintEnforcer.enforce_value_not_in_set",
+      "description": "Enforce that column values are not in forbidden set (blacklist validation)",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "LENGTH_PATTERN",
+      "params": {
+        "target_column": {
+          "type": "string",
+          "description": "Column to validate"
+        },
+        "expected_length": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Expected string length"
+        },
+        "prefix": {
+          "type": "string",
+          "description": "Required prefix",
+          "default": null
+        },
+        "suffix": {
+          "type": "string",
+          "description": "Required suffix",
+          "default": null
+        }
+      },
+      "implementation": "postprocessor",
+      "stage": 1,
+      "class_or_fn": "sdv_pipeline.core.post_processor.ConstraintEnforcer.enforce_length_pattern",
+      "description": "Enforce string length and optional prefix/suffix patterns",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "DIFFERENCE_BOUND",
+      "params": {
+        "first_column": {
+          "type": "string",
+          "description": "First column for difference calculation"
+        },
+        "second_column": {
+          "type": "string",
+          "description": "Second column for difference calculation"
+        },
+        "min_difference": {
+          "type": "number",
+          "description": "Minimum allowed difference (first - second)"
+        },
+        "max_difference": {
+          "type": "number",
+          "description": "Maximum allowed difference (first - second)"
+        }
+      },
+      "implementation": "postprocessor",
+      "stage": 2,
+      "class_or_fn": "sdv_pipeline.core.post_processor.ConstraintEnforcer.enforce_difference_bound",
+      "description": "Enforce bounded differences between two numeric columns",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "GROUP_QUOTA",
+      "params": {
+        "groupby_columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Columns to group by"
+        },
+        "target_column": {
+          "type": "string",
+          "description": "Column to enforce quotas on"
+        },
+        "category_quotas": {
+          "type": "object",
+          "description": "Dictionary mapping category values to min/max quota objects"
+        }
+      },
+      "implementation": "postprocessor",
+      "stage": 6,
+      "class_or_fn": "sdv_pipeline.core.post_processor.ConstraintEnforcer.enforce_group_quota",
+      "description": "Enforce category distribution quotas within groups",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "VALUE_IN_SET",
+      "params": {
+        "column": {
+          "type": "string",
+          "description": "Column name"
+        },
+        "value_set": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Allowed values"
+        }
+      },
+      "implementation": "programmable",
+      "stage": 5,
+      "class_or_fn": "ValueInSetConstraint",
+      "description": "Ensure column values are in allowed set",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "RATIO_BOUND",
+      "params": {
+        "numerator_column": {
+          "type": "string",
+          "description": "Numerator column"
+        },
+        "denominator_column": {
+          "type": "string",
+          "description": "Denominator column"
+        },
+        "min_ratio": {
+          "type": "number",
+          "description": "Minimum ratio"
+        },
+        "max_ratio": {
+          "type": "number",
+          "description": "Maximum ratio"
+        }
+      },
+      "implementation": "programmable",
+      "stage": 6,
+      "class_or_fn": "RatioBoundConstraint",
+      "description": "Constrain ratio between two columns",
+      "mode": "CUSTOM"
+    }
+  ]
+}
