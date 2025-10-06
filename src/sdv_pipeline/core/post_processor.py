@@ -351,6 +351,392 @@ class ConstraintEnforcer:
 
         return result, {"repaired": repairs, "modifications": modifications}
 
+    def enforce_value_in_set(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce VALUE_IN_SET constraint by replacing invalid values with random valid ones.
+
+        Args:
+            df: Input dataframe
+            action: Enforcement action
+
+        Returns:
+            Tuple of (modified_df, repair_stats)
+        """
+        params = action.params
+        column = params.get("column")
+        value_set = params.get("value_set", [])
+
+        if not column:
+            return df, {"repaired": 0, "error": "No column specified"}
+
+        if column not in df.columns:
+            return df, {"repaired": 0, "error": f"Missing column: {column}"}
+
+        if not value_set:
+            return df, {"repaired": 0, "error": "No value_set specified"}
+
+        result = df.copy()
+        values = result[column]
+
+        # Vectorized approach - identify violations
+        valid_mask = values.isin(value_set)
+        violation_mask = ~valid_mask
+
+        # Handle NaN values - they're violations unless None is in value_set
+        if values.isna().any():
+            nan_mask = values.isna()
+            if None in value_set or pd.isna(value_set).any():
+                # NaN is allowed, don't count as violation
+                violation_mask = violation_mask & ~nan_mask
+            else:
+                # NaN is not allowed, include in violations
+                violation_mask = violation_mask | nan_mask
+
+        repairs = violation_mask.sum()
+
+        if repairs > 0:
+            # Vectorized replacement with random valid values
+            num_violations = repairs
+            # Remove None/NaN from value_set for replacement
+            clean_value_set = [v for v in value_set if v is not None and not pd.isna(v)]
+
+            if clean_value_set:
+                # Generate random replacements (deterministic based on seed)
+                np.random.seed(self.seed)
+                replacement_values = np.random.choice(clean_value_set, size=num_violations, replace=True)
+                result.loc[violation_mask, column] = replacement_values
+            else:
+                # If only None/NaN is valid, replace with None
+                result.loc[violation_mask, column] = None
+
+        return result, {"repaired": repairs}
+
+    def enforce_regex_match(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce REGEX_MATCH constraint by applying regex pattern validation.
+
+        Args:
+            df: Input dataframe
+            action: Enforcement action
+
+        Returns:
+            Tuple of (modified_df, repair_stats)
+        """
+        params = action.params
+        column = params.get("column")
+        pattern = params.get("pattern")
+        replacement_strategy = params.get("replacement_strategy", "remove_invalid")
+
+        if not column:
+            return df, {"repaired": 0, "error": "No column specified"}
+
+        if column not in df.columns:
+            return df, {"repaired": 0, "error": f"Missing column: {column}"}
+
+        if not pattern:
+            return df, {"repaired": 0, "error": "No pattern specified"}
+
+        import re
+        try:
+            regex = re.compile(pattern)
+        except re.error as e:
+            return df, {"repaired": 0, "error": f"Invalid regex pattern: {e}"}
+
+        result = df.copy()
+        values = result[column].astype(str)
+
+        # Vectorized approach - identify violations
+        valid_mask = values.str.match(pattern, na=False)
+        violation_mask = ~valid_mask
+
+        repairs = violation_mask.sum()
+
+        if repairs > 0:
+            if replacement_strategy == "remove_invalid":
+                # Try to extract matching parts, fall back to generating valid values
+                extracted = values[violation_mask].str.extract(f'({pattern})')[0]
+
+                # For rows where extraction fails (NaN), generate valid replacement values
+                nan_mask = extracted.isna()
+                if nan_mask.any():
+                    # Use existing valid values as templates for replacement
+                    valid_values = result[~violation_mask][column].dropna()
+                    if not valid_values.empty:
+                        np.random.seed(self.seed)
+                        replacement_count = nan_mask.sum()
+                        replacements = np.random.choice(valid_values, size=replacement_count, replace=True)
+                        extracted[nan_mask] = replacements
+                    else:
+                        # No valid values to use as template, set to a default
+                        extracted[nan_mask] = params.get("default_value", "")
+
+                result.loc[violation_mask, column] = extracted
+            elif replacement_strategy == "set_null":
+                # Set invalid values to null
+                result.loc[violation_mask, column] = None
+            elif replacement_strategy == "set_default":
+                # Set to a default value if provided
+                default_value = params.get("default_value", "")
+                result.loc[violation_mask, column] = default_value
+
+        return result, {"repaired": repairs}
+
+    def enforce_group_distinct(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce GROUP_DISTINCT constraint ensuring distinct values within groups.
+
+        Args:
+            df: Input dataframe
+            action: Enforcement action
+
+        Returns:
+            Tuple of (modified_df, repair_stats)
+        """
+        params = action.params
+        groupby_columns = params.get("groupby_columns", [])
+        # Handle both target_column (single) and target_columns (array) parameter names
+        target_column = params.get("target_column")
+        if not target_column:
+            target_columns = params.get("target_columns", [])
+            target_column = target_columns[0] if target_columns else None
+
+        if not groupby_columns:
+            return df, {"repaired": 0, "error": "No groupby columns specified"}
+
+        if not target_column:
+            return df, {"repaired": 0, "error": "No target column specified"}
+
+        # Convert single column to list if needed
+        if isinstance(groupby_columns, str):
+            groupby_columns = [groupby_columns]
+
+        # Check if all columns exist
+        missing_cols = [col for col in (groupby_columns + [target_column]) if col not in df.columns]
+        if missing_cols:
+            return df, {"repaired": 0, "error": f"Missing columns: {missing_cols}"}
+
+        result = df.copy()
+        total_repairs = 0
+
+        # Process each group
+        for group_key, group_data in result.groupby(groupby_columns):
+            group_indices = group_data.index
+            target_values = group_data[target_column]
+
+            # Find duplicates within the group
+            duplicated_mask = target_values.duplicated(keep='first')
+
+            if duplicated_mask.any():
+                duplicate_indices = group_indices[duplicated_mask]
+
+                # Generate unique suffixes for duplicates
+                for i, idx in enumerate(duplicate_indices):
+                    original_value = str(result.loc[idx, target_column])
+                    suffix_counter = 1
+
+                    # Keep adding suffix until unique within group
+                    while True:
+                        new_value = f"{original_value}_{suffix_counter}"
+
+                        # Check if this new value is unique within the current group
+                        current_group_values = result.loc[group_indices, target_column].astype(str)
+                        if new_value not in current_group_values.values:
+                            result.loc[idx, target_column] = new_value
+                            total_repairs += 1
+                            break
+                        suffix_counter += 1
+
+        return result, {"repaired": total_repairs}
+
+    def enforce_co_occurrence(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce CO_OCCURRENCE constraint ensuring conditional value relationships.
+
+        Args:
+            df: Input dataframe
+            action: Enforcement action
+
+        Returns:
+            Tuple of (modified_df, repair_stats)
+        """
+        params = action.params
+        condition_column = params.get("condition_column")
+        condition_value = params.get("condition_value")
+        target_column = params.get("target_column")
+        target_value = params.get("target_value")
+        enforcement_strategy = params.get("enforcement_strategy", "set_target")
+
+        if not all([condition_column, target_column]):
+            return df, {"repaired": 0, "error": "Missing condition_column or target_column"}
+
+        if condition_column not in df.columns or target_column not in df.columns:
+            return df, {"repaired": 0, "error": f"Missing columns: {condition_column} or {target_column}"}
+
+        result = df.copy()
+
+        # Vectorized approach - find rows that meet condition but violate target
+        condition_mask = result[condition_column] == condition_value
+
+        # Handle the case where target_value is None (checking for null violations)
+        if target_value is None:
+            target_violation_mask = result[target_column].isna()
+        else:
+            target_violation_mask = result[target_column] != target_value
+
+        violation_mask = condition_mask & target_violation_mask
+
+        repairs = violation_mask.sum()
+
+        if repairs > 0:
+            if enforcement_strategy == "set_target":
+                # Set target column to required value
+                # If target_value is None and we have a replacement_value, use that
+                if target_value is None and "replacement_value" in params:
+                    replacement = params["replacement_value"]
+                else:
+                    replacement = target_value
+                result.loc[violation_mask, target_column] = replacement
+            elif enforcement_strategy == "clear_condition":
+                # Clear the condition value (set to null or alternative)
+                alternative_value = params.get("alternative_condition_value", None)
+                result.loc[violation_mask, condition_column] = alternative_value
+
+        return result, {"repaired": repairs}
+
+    def enforce_not_null(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce NOT_NULL constraint by replacing null values.
+
+        Args:
+            df: Input dataframe
+            action: Enforcement action
+
+        Returns:
+            Tuple of (modified_df, repair_stats)
+        """
+        params = action.params
+        column = params.get("column")
+        replacement_strategy = params.get("replacement_strategy", "mode")
+        replacement_value = params.get("replacement_value")
+
+        if not column:
+            return df, {"repaired": 0, "error": "No column specified"}
+
+        if column not in df.columns:
+            return df, {"repaired": 0, "error": f"Missing column: {column}"}
+
+        result = df.copy()
+        null_mask = result[column].isnull()
+        repairs = null_mask.sum()
+
+        if repairs > 0:
+            if replacement_strategy == "mode":
+                # Use most frequent value
+                mode_value = result[column].mode()
+                if not mode_value.empty:
+                    result.loc[null_mask, column] = mode_value.iloc[0]
+                else:
+                    # Fallback to a default based on dtype
+                    if pd.api.types.is_numeric_dtype(result[column]):
+                        result.loc[null_mask, column] = 0
+                    else:
+                        result.loc[null_mask, column] = "UNKNOWN"
+            elif replacement_strategy == "mean":
+                # Use mean (for numeric columns)
+                if pd.api.types.is_numeric_dtype(result[column]):
+                    mean_value = result[column].mean()
+                    result.loc[null_mask, column] = mean_value
+                else:
+                    return df, {"repaired": 0, "error": "Cannot use mean strategy for non-numeric column"}
+            elif replacement_strategy == "median":
+                # Use median (for numeric columns)
+                if pd.api.types.is_numeric_dtype(result[column]):
+                    median_value = result[column].median()
+                    result.loc[null_mask, column] = median_value
+                else:
+                    return df, {"repaired": 0, "error": "Cannot use median strategy for non-numeric column"}
+            elif replacement_strategy == "custom":
+                # Use provided replacement value
+                if replacement_value is not None:
+                    result.loc[null_mask, column] = replacement_value
+                else:
+                    return df, {"repaired": 0, "error": "Custom strategy requires replacement_value"}
+
+        return result, {"repaired": repairs}
+
+    def enforce_ratio_bound(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce RATIO_BOUND constraint ensuring ratio between columns stays within bounds.
+
+        Args:
+            df: Input dataframe
+            action: Enforcement action
+
+        Returns:
+            Tuple of (modified_df, repair_stats)
+        """
+        params = action.params
+        numerator_column = params.get("numerator_column")
+        denominator_column = params.get("denominator_column")
+        min_ratio = params.get("min_ratio")
+        max_ratio = params.get("max_ratio")
+        adjustment_strategy = params.get("adjustment_strategy", "adjust_numerator")
+
+        if not all([numerator_column, denominator_column]):
+            return df, {"repaired": 0, "error": "Missing numerator_column or denominator_column"}
+
+        if numerator_column not in df.columns or denominator_column not in df.columns:
+            return df, {"repaired": 0, "error": f"Missing columns: {numerator_column} or {denominator_column}"}
+
+        result = df.copy()
+
+        # Calculate ratios (vectorized)
+        numerator = result[numerator_column]
+        denominator = result[denominator_column]
+
+        # Handle division by zero
+        valid_mask = (denominator != 0) & denominator.notna() & numerator.notna()
+        ratios = pd.Series(index=result.index, dtype=float)
+        ratios[valid_mask] = numerator[valid_mask] / denominator[valid_mask]
+
+        # Identify violations
+        violation_mask = pd.Series([False] * len(result), index=result.index)
+
+        if min_ratio is not None:
+            min_violations = valid_mask & (ratios < min_ratio)
+            violation_mask = violation_mask | min_violations
+
+        if max_ratio is not None:
+            max_violations = valid_mask & (ratios > max_ratio)
+            violation_mask = violation_mask | max_violations
+
+        repairs = violation_mask.sum()
+
+        if repairs > 0:
+            if adjustment_strategy == "adjust_numerator":
+                # Adjust numerator to satisfy ratio bounds
+                if min_ratio is not None:
+                    min_violation_mask = valid_mask & (ratios < min_ratio)
+                    result.loc[min_violation_mask, numerator_column] = (
+                        result.loc[min_violation_mask, denominator_column] * min_ratio
+                    )
+
+                if max_ratio is not None:
+                    max_violation_mask = valid_mask & (ratios > max_ratio)
+                    result.loc[max_violation_mask, numerator_column] = (
+                        result.loc[max_violation_mask, denominator_column] * max_ratio
+                    )
+
+            elif adjustment_strategy == "adjust_denominator":
+                # Adjust denominator to satisfy ratio bounds
+                if min_ratio is not None:
+                    min_violation_mask = valid_mask & (ratios < min_ratio)
+                    result.loc[min_violation_mask, denominator_column] = (
+                        result.loc[min_violation_mask, numerator_column] / min_ratio
+                    )
+
+                if max_ratio is not None:
+                    max_violation_mask = valid_mask & (ratios > max_ratio)
+                    result.loc[max_violation_mask, denominator_column] = (
+                        result.loc[max_violation_mask, numerator_column] / max_ratio
+                    )
+
+        return result, {"repaired": repairs}
+
 
 class PostProcessor:
     """10-stage post-processing engine for constraint enforcement."""
@@ -384,14 +770,17 @@ class PostProcessor:
             "SIGN_CONSTRAINT": (1, 1),
             "RANGE_CONST": (1, 2),
             "REGEX_MATCH": (1, 3),
-            "RANGE_CONST_PROG": (1, 4),
-            "SIGN_CONSTRAINT_PROG": (1, 5),
+            "VALUE_IN_SET": (1, 4),
+            "NOT_NULL": (1, 5),
+            "RANGE_CONST_PROG": (1, 6),
+            "SIGN_CONSTRAINT_PROG": (1, 7),
 
             "INEQUALITY": (2, 1),
             "INEQUALITY_PROG": (2, 2),
             "RANGE_BETWEEN_COLS": (2, 3),
-            "TIME_GAP_RANGE": (2, 4),
-            "CHAINED_INEQUALITY": (2, 5),
+            "RATIO_BOUND": (2, 4),
+            "TIME_GAP_RANGE": (2, 5),
+            "CHAINED_INEQUALITY": (2, 6),
 
             "SUM_EQUALS": (3, 1),
             "CO_OCCURRENCE": (3, 2),
@@ -489,7 +878,15 @@ class PostProcessor:
         """
         # Apply when conditions if present
         if action.when_conditions:
-            mask = self._apply_when_conditions(df, action.when_conditions)
+            # Convert ConstraintPredicate objects to dict format
+            when_dict_list = []
+            for pred in action.when_conditions:
+                when_dict_list.append({
+                    "column": pred.column,
+                    "op": pred.op,
+                    "value": pred.value
+                })
+            mask = self._apply_when_conditions(df, when_dict_list)
             # Create a subset dataframe for processing
             subset_df = df[mask].copy()
             if subset_df.empty:
@@ -511,6 +908,18 @@ class PostProcessor:
             modified_subset, stats = self.enforcer.enforce_group_cardinality(subset_df, action)
         elif action.constraint_name == "GROUP_SAME_VALUES":
             modified_subset, stats = self.enforcer.enforce_group_same_values(subset_df, action)
+        elif action.constraint_name == "VALUE_IN_SET":
+            modified_subset, stats = self.enforcer.enforce_value_in_set(subset_df, action)
+        elif action.constraint_name == "REGEX_MATCH":
+            modified_subset, stats = self.enforcer.enforce_regex_match(subset_df, action)
+        elif action.constraint_name == "GROUP_DISTINCT":
+            modified_subset, stats = self.enforcer.enforce_group_distinct(subset_df, action)
+        elif action.constraint_name == "CO_OCCURRENCE":
+            modified_subset, stats = self.enforcer.enforce_co_occurrence(subset_df, action)
+        elif action.constraint_name == "NOT_NULL":
+            modified_subset, stats = self.enforcer.enforce_not_null(subset_df, action)
+        elif action.constraint_name == "RATIO_BOUND":
+            modified_subset, stats = self.enforcer.enforce_ratio_bound(subset_df, action)
         else:
             # Unsupported constraint for now
             return df, {"repaired": 0, "note": f"Unsupported constraint: {action.constraint_name}"}

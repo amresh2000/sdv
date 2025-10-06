@@ -98,38 +98,28 @@ class ConstraintCompiler:
         Returns:
             Constraint with translated parameters
         """
-        # Handle GROUP_DISTINCT semantic conversion first
-        if constraint.name == "GROUP_DISTINCT":
-            # Convert GROUP_DISTINCT to GROUP_SAME_VALUES due to semantic mismatch
-            # LLM means "same values within group" but GROUP_DISTINCT enforces "unique values"
-            self.logger.info(f"Converting GROUP_DISTINCT to GROUP_SAME_VALUES - correcting 'same values within group' semantics")
-
-            translated_params = {}
-
-            # Convert groupby parameter
-            if "groupby" in constraint.params:
-                groupby_value = constraint.params["groupby"]
-                translated_params["groupby_columns"] = [groupby_value] if isinstance(groupby_value, str) else groupby_value
-
-            # Convert columns parameter
-            if "columns" in constraint.params:
-                columns_value = constraint.params["columns"]
-                translated_params["target_columns"] = columns_value if isinstance(columns_value, list) else [columns_value]
-
-            # Create new constraint with corrected name and parameters
-            return Constraint(
-                name="GROUP_SAME_VALUES",
-                params=translated_params,
-                when=constraint.when,
-                severity=constraint.severity,
-                confidence=constraint.confidence
-            )
+        # Handle GROUP_DISTINCT - keep the correct semantic meaning
+        # GROUP_DISTINCT correctly means "values should be unique within each group"
+        # This is handled by the standard parameter translation below
 
         # Parameter translation mappings for other constraints
         param_translations = {
             "GROUP_CARDINALITY": {
                 "groupby": "groupby_columns",  # string -> array
                 "count": "cardinality"         # count -> cardinality
+            },
+            "VALUE_IN_SET": {
+                "values": "value_set"          # values -> value_set
+            },
+            "GROUP_DISTINCT": {
+                "groupby": "groupby_columns",  # groupby -> groupby_columns
+                "columns": "target_column"     # columns -> target_column (single)
+            },
+            "RATIO_BOUND": {
+                "min": "min_ratio",            # min -> min_ratio
+                "max": "max_ratio",            # max -> max_ratio
+                "numerator": "numerator_column", # maintain consistency
+                "denominator": "denominator_column" # maintain consistency
             }
         }
 
@@ -151,6 +141,18 @@ class ConstraintCompiler:
                         translated_params[registry_param] = [value] if isinstance(value, str) else value
                     else:
                         translated_params[registry_param] = value
+                elif constraint.name == "GROUP_DISTINCT":
+                    if llm_param == "groupby":
+                        # Convert string to array for groupby_columns
+                        translated_params[registry_param] = [value] if isinstance(value, str) else value
+                    elif llm_param == "columns":
+                        # Convert array to single string for target_column
+                        translated_params[registry_param] = value[0] if isinstance(value, list) and len(value) > 0 else value
+                    else:
+                        translated_params[registry_param] = value
+                else:
+                    # Default: direct mapping
+                    translated_params[registry_param] = value
 
         # Copy any parameters that don't need translation
         for param_name, param_value in constraint.params.items():
