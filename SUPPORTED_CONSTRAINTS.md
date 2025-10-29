@@ -1,16 +1,17 @@
-# Complete Constraint Reference - 42 Supported Types
+# Complete Constraint Reference - 37 Supported Types
 
 Comprehensive list of all constraints currently implemented in the SDV Pipeline with real banking examples.
 
 ## 📊 **Implementation Status Summary**
 
-- **✅ Fully Implemented**: 42 constraint types
-- **🔧 Post-Processing**: 23 constraints with custom enforcement
-- **⚙️ Programmable**: 15 constraints with advanced logic
+- **✅ Fully Implemented**: 37 constraint types
+- **🔧 Post-Processing**: 19 constraints with custom enforcement
+- **⚙️ Programmable**: 14 constraints with advanced logic
 - **🎯 SDV Built-in**: 6 constraints with native SDV support
 - **🔗 Aliases**: 2 constraint shortcuts
 - **🆕 Phase 1**: 10 new constraints added in December implementation
 - **🚀 Phase 3**: 4 advanced constraints added in latest release
+- **📦 Registry v1.4.0**: Cleaned registry with 37 verified constraints
 
 ---
 
@@ -80,7 +81,22 @@ Comprehensive list of all constraints currently implemented in the SDV Pipeline 
 ```
 **Banking Example**: Customer can only have one checking account per branch
 
-### **5. FIXED_COMBINATIONS** ✅
+### **5. COMPOSITE_KEY** ✅
+**Purpose**: Multi-column primary key uniqueness (alias for UNIQUE_COMBINATIONS)
+**Stage**: 6
+**Implementation**: `sdv.constraints.UniqueCombinations`
+
+```python
+{
+  "name": "COMPOSITE_KEY",
+  "params": {
+    "columns": ["customer_id", "account_type"]
+  }
+}
+```
+**Banking Example**: Customer-account type combination must be unique
+
+### **6. FIXED_COMBINATIONS** ✅
 **Purpose**: Only allow value combinations seen in training data
 **Stage**: 5
 **Implementation**: `sdv.constraints.FixedCombinations`
@@ -95,7 +111,7 @@ Comprehensive list of all constraints currently implemented in the SDV Pipeline 
 ```
 **Banking Example**: Only allow validated product-risk-regulatory combinations
 
-### **6. FIXED_INCREMENTS** ✅
+### **7. FIXED_INCREMENTS** ✅
 **Purpose**: Values must be multiples of specified increment
 **Stage**: 7
 **Implementation**: Post-processor enforcement
@@ -113,7 +129,7 @@ Comprehensive list of all constraints currently implemented in the SDV Pipeline 
 
 ---
 
-## 🔧 **Post-Processor Constraints** (19 types)
+## 🔧 **Post-Processor Constraints** (15 types)
 
 ### **Basic Value Validation**
 
@@ -524,21 +540,7 @@ Comprehensive list of all constraints currently implemented in the SDV Pipeline 
 
 ## 🔗 **Alias Constraints** (2 types)
 
-#### **31. COMPOSITE_KEY** ✅
-**Purpose**: Multi-column primary key uniqueness (alias for UNIQUE_COMBINATIONS)
-**Stage**: 6
-
-```python
-{
-  "name": "COMPOSITE_KEY",
-  "params": {
-    "columns": ["customer_id", "account_type"]
-  }
-}
-```
-**Banking Example**: Customer-account type combination must be unique
-
-#### **32. RANGE_BETWEEN_COLS** ✅
+#### **27. RANGE_BETWEEN_COLS** ✅
 **Purpose**: Three-column ordering constraint (alias for two INEQUALITY constraints)
 **Stage**: 2
 
@@ -560,8 +562,8 @@ Comprehensive list of all constraints currently implemented in the SDV Pipeline 
 
 ### **By Implementation Type**
 - **SDV Built-in**: 6 constraints (native SDV framework support)
-- **Post-Processor**: 19 constraints (custom enforcement logic)
-- **Programmable**: 15 constraints (advanced business logic)
+- **Post-Processor**: 15 constraints (custom enforcement logic)
+- **Programmable**: 14 constraints (advanced business logic)
 - **Aliases**: 2 constraints (shortcuts to existing constraints)
 
 ### **By Business Function**
@@ -639,7 +641,7 @@ The recent Phase 1 implementation added **10 new constraint types** (marked with
 
 The latest Phase 3 implementation added **4 advanced constraint types** for financial calculations and business patterns:
 
-### **29. SUM_EQUALS** 🆕 ✅
+### **33. SUM_EQUALS** 🆕 ✅
 **Purpose**: Enforce exact sum relationships between columns for financial accuracy
 **Stage**: 6
 **Implementation**: Post-processing
@@ -655,7 +657,7 @@ The latest Phase 3 implementation added **4 advanced constraint types** for fina
 }
 ```
 
-### **30. GROUP_SUM_EQUALS** 🆕 ✅
+### **34. GROUP_SUM_EQUALS** 🆕 ✅
 **Purpose**: Enforce group-wise sum relationships for customer billing accuracy
 **Stage**: 6
 **Implementation**: Post-processing
@@ -672,7 +674,7 @@ The latest Phase 3 implementation added **4 advanced constraint types** for fina
 }
 ```
 
-### **31. LAG_RELATION_WITHIN_GROUP** 🆕 ✅
+### **35. LAG_RELATION_WITHIN_GROUP** 🆕 ✅
 **Purpose**: Enforce temporal relationships within customer groups (e.g., non-decreasing balances)
 **Stage**: 3
 **Implementation**: Post-processing
@@ -689,7 +691,7 @@ The latest Phase 3 implementation added **4 advanced constraint types** for fina
 }
 ```
 
-### **32. CHAINED_INEQUALITY** 🆕 ✅
+### **36. CHAINED_INEQUALITY** 🆕 ✅
 **Purpose**: Enforce ordered relationships across multiple columns (service tier rates)
 **Stage**: 2
 **Implementation**: Post-processing
@@ -700,6 +702,21 @@ The latest Phase 3 implementation added **4 advanced constraint types** for fina
   "params": {
     "columns": ["bronze_rate", "silver_rate", "gold_rate", "platinum_rate"],
     "strict": false
+  }
+}
+```
+
+### **37. VALUE_NOT_IN_SET** ✅ 🆕
+**Purpose**: Values cannot be in forbidden set (blacklist)
+**Stage**: 1
+**Implementation**: Post-processing
+
+```python
+{
+  "name": "VALUE_NOT_IN_SET",
+  "params": {
+    "target_column": "risk_category",
+    "forbidden_values": ["BLACKLISTED", "SANCTIONED", "PROHIBITED"]
   }
 }
 ```
@@ -720,4 +737,4 @@ The latest Phase 3 implementation added **4 advanced constraint types** for fina
 3. Advanced testing and validation frameworks
 4. Multi-table constraint exploration (Phase 4)
 
-The SDV Pipeline now supports **25+ comprehensive constraint types** covering all major banking data integrity requirements with full LLM integration and robust enforcement capabilities.
+The SDV Pipeline now supports **37 comprehensive constraint types** covering all major banking data integrity requirements with full LLM integration and robust enforcement capabilities.

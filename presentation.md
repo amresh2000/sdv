@@ -2,7 +2,7 @@
 ## Executive Technical Presentation
 
 **Date:** October 2024
-**Version:** 1.3.0
+**Version:** 1.4.0
 **Audience:** Senior Technical Leadership
 
 ---
@@ -12,7 +12,7 @@
 The **SDV Pipeline** is a production-ready, bank-grade synthetic data generation platform that transforms natural language business rules into enforceable data constraints. Built specifically for financial institutions, it generates statistically accurate synthetic datasets while maintaining strict compliance, privacy, and business logic requirements.
 
 ### Key Value Propositions
-- **🔒 Regulatory Compliance**: Automated enforcement of 42+ financial constraint types
+- **🔒 Regulatory Compliance**: Automated enforcement of 37 financial constraint types
 - **🤖 AI-Driven**: Natural language business rules → structured constraints via LLM
 - **🏦 Banking-Focused**: Purpose-built for financial data patterns and requirements
 - **⚡ Production-Scale**: Handles enterprise datasets with deterministic, auditable processes
@@ -163,7 +163,7 @@ The LLM performs sophisticated analysis:
 
 1. **Business Context Understanding**: Maps rules to financial domain concepts
 2. **Schema Correlation**: Links rules to specific data columns
-3. **Constraint Type Selection**: Chooses from 42+ available constraint types
+3. **Constraint Type Selection**: Chooses from 37 available constraint types
 4. **Parameter Inference**: Determines appropriate thresholds and groupings
 5. **Validation Logic**: Ensures constraints are mathematically sound
 
@@ -576,7 +576,7 @@ CUST-003,NYC-001,150.05,48.50,52.25,49.30    # ✅ 48.50+52.25+49.30 = 150.05
 - **Deterministic**: Same input always produces same output
 - **Auditable**: Complete repair lineage and statistics
 - **Efficient**: Optimized ordering minimizes re-processing
-- **Comprehensive**: Handles all 42+ constraint types systematically
+- **Comprehensive**: Handles all 37 constraint types systematically
 - **Scalable**: Processes millions of rows in minutes
 
 ---
@@ -1000,7 +1000,7 @@ SIGN_CONSTRAINT,negative_value,account_balance,non_negative,-150.30,absolute_val
       "privacy_protected": true,
       "statistically_valid": true,
       "audit_timestamp": "2024-10-07T14:30:15Z",
-      "certification_authority": "SDV_Pipeline_v1.3.0"
+      "certification_authority": "SDV_Pipeline_v1.4.0"
     }
   }
 }
@@ -1008,7 +1008,7 @@ SIGN_CONSTRAINT,negative_value,account_balance,non_negative,-150.30,absolute_val
 
 ---
 
-## 🎯 Why 42+ Constraints Provide Complete Coverage
+## 🎯 Why 37 Constraints Provide Complete Coverage
 
 ### Comprehensive Business Logic Framework
 
@@ -1145,7 +1145,7 @@ TIME_GAP_RANGE, LAG_RELATION_WITHIN_GROUP
 3. Post-Processing: Complex multi-column enforcement
 
 # Registration Process
-registry/constraints.v1.3.0.json → Add constraint definition
+registry/constraints.v1.4.0.json → Add constraint definition
 src/core/compiler.py → Add parameter translation
 src/core/post_processor.py → Add enforcement method (if needed)
 ```
@@ -2766,7 +2766,7 @@ def certify_enterprise_quality(evaluation_results, quality_gates):
 {
   "quality_assessment_report": {
     "assessment_timestamp": "2024-10-07T14:30:15Z",
-    "dataset_identifier": "customer_banking_data_synthetic_v1.3.0",
+    "dataset_identifier": "customer_banking_data_synthetic_v1.4.0",
     "pipeline_version": "1.3.0",
     "enterprise_certification": "ENTERPRISE_READY",
 
@@ -2833,7 +2833,7 @@ This comprehensive evaluation framework ensures that every synthetic dataset mee
 The **SDV Pipeline** represents a paradigm shift in enterprise data management, delivering **bank-grade synthetic data generation** that solves critical business challenges:
 
 #### **1. Regulatory Compliance Automation**
-- **Automated Basel III compliance** through 42+ financial constraint types
+- **Automated Basel III compliance** through 37 financial constraint types
 - **GDPR privacy protection** with built-in PII detection and k-NN analysis
 - **SOX audit trails** with complete constraint lineage and repair documentation
 - **Real-time regulatory adaptation** through natural language business rule updates
@@ -2854,7 +2854,7 @@ The **SDV Pipeline** represents a paradigm shift in enterprise data management, 
 
 #### **Industry-First Capabilities**
 1. **Natural Language Business Rules** → Structured Constraints via LLM
-2. **42+ Constraint Type Library** covering all banking data relationships
+2. **37 Constraint Type Library** covering all banking data relationships
 3. **10-Stage Deterministic Processing** with guaranteed compliance
 4. **Multi-Dimensional Quality Assurance** across four validation dimensions
 
@@ -2887,7 +2887,7 @@ SDV Pipeline: Minutes of natural language rules + AI translation + Comprehensive
 ### **Implementation Roadmap**
 
 #### **Phase 1: Foundation (Completed)**
-- ✅ Core pipeline implementation with 42+ constraints
+- ✅ Core pipeline implementation with 37 constraints
 - ✅ LLM integration for natural language business rules
 - ✅ Comprehensive evaluation and quality assurance
 - ✅ Production-ready CLI and automation capabilities

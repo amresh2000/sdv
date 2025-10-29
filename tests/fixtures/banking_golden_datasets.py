@@ -380,10 +380,15 @@ class BankingGoldenDatasets:
                     'description': 'Transaction date should be before or equal to processing date'
                 },
                 {
-                    'constraint_name': 'SIGN_CONSTRAINT',
-                    'params': {'column': 'transaction_amount', 'sign': 'pos'},
+                    'constraint_name': 'CO_OCCURRENCE',
+                    'params': {
+                        'condition_column': 'transaction_type',
+                        'condition_value': 'ATM_WITHDRAWAL',
+                        'target_column': 'channel',
+                        'target_value': 'ATM'
+                    },
                     'expected_violations': 0,
-                    'description': 'Transaction amounts should be positive'
+                    'description': 'ATM withdrawals should be done through ATM channel'
                 },
                 {
                     'constraint_name': 'GLOBAL_PROPORTION_HARD',
@@ -396,12 +401,6 @@ class BankingGoldenDatasets:
                 }
             ],
             'loan_portfolio': [
-                {
-                    'constraint_name': 'RANGE_CONST',
-                    'params': {'column': 'interest_rate', 'min': 0, 'max': 30},
-                    'expected_violations': 0,
-                    'description': 'Interest rates should be between 0% and 30%'
-                },
                 {
                     'constraint_name': 'INEQUALITY',
                     'params': {'low': 'current_balance', 'high': 'loan_amount'},
@@ -420,16 +419,6 @@ class BankingGoldenDatasets:
                 }
             ],
             'account_hierarchy': [
-                {
-                    'constraint_name': 'SELF_REFERENTIAL_HIERARCHY',
-                    'params': {
-                        'child_column': 'account_id',
-                        'parent_column': 'parent_account_id',
-                        'max_depth': 3
-                    },
-                    'expected_violations': 0,
-                    'description': 'Account hierarchy should not have cycles and respect depth limits'
-                },
                 {
                     'constraint_name': 'GROUP_CARDINALITY',
                     'params': {

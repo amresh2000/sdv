@@ -524,7 +524,7 @@ class TestConstraintFactory:
             self.factory.create_constraint("INVALID_CONSTRAINT", {})
 
         with pytest.raises(ValueError):
-            self.factory.create_constraint("INEQUALITY_PROG", {})  # Missing required params
+            self.factory.create_constraint("SUM_EQUALS", {})  # Missing required params
 
 
 if __name__ == "__main__":

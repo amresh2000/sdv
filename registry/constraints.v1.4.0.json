@@ -1,5 +1,5 @@
 {
-  "registry_version": "1.3.0",
+  "registry_version": "1.4.0",
   "constraints": [
     {
       "name": "INEQUALITY",
@@ -208,34 +208,6 @@
       "mode": "ALIAS"
     },
     {
-      "name": "INEQUALITY_PROG",
-      "params": {
-        "low": {
-          "type": "string",
-          "description": "Column name for lower bound"
-        },
-        "high": {
-          "type": "string",
-          "description": "Column name for upper bound"
-        },
-        "strict": {
-          "type": "boolean",
-          "description": "Use strict inequality",
-          "default": false
-        },
-        "epsilon": {
-          "type": "number",
-          "description": "Epsilon for strict inequality",
-          "default": 1e-06
-        }
-      },
-      "implementation": "programmable",
-      "stage": 2,
-      "class_or_fn": "sdv_pipeline.core.programmable_constraints.InequalityConstraint",
-      "description": "Programmable inequality constraint with transform/reverse_transform",
-      "mode": "CUSTOM"
-    },
-    {
       "name": "SUM_EQUALS",
       "params": {
         "sum_columns": {
@@ -301,58 +273,6 @@
       "stage": 7,
       "class_or_fn": "sdv_pipeline.core.programmable_constraints.PrecisionStepConstraint",
       "description": "Enforce decimal precision and step constraints",
-      "mode": "CUSTOM"
-    },
-    {
-      "name": "SIGN_CONSTRAINT_PROG",
-      "params": {
-        "column": {
-          "type": "string",
-          "description": "Column name"
-        },
-        "sign": {
-          "type": "string",
-          "enum": [
-            "pos",
-            "neg",
-            "nonneg",
-            "nonpos"
-          ],
-          "description": "Sign constraint type"
-        }
-      },
-      "implementation": "programmable",
-      "stage": 1,
-      "class_or_fn": "sdv_pipeline.core.programmable_constraints.SignConstraint",
-      "description": "Programmable sign constraints (positive, negative, non-negative, non-positive)",
-      "mode": "CUSTOM"
-    },
-    {
-      "name": "RANGE_CONST_PROG",
-      "params": {
-        "column": {
-          "type": "string",
-          "description": "Column name"
-        },
-        "min": {
-          "type": [
-            "number",
-            "string"
-          ],
-          "description": "Minimum value"
-        },
-        "max": {
-          "type": [
-            "number",
-            "string"
-          ],
-          "description": "Maximum value"
-        }
-      },
-      "implementation": "programmable",
-      "stage": 1,
-      "class_or_fn": "sdv_pipeline.core.programmable_constraints.RangeConstConstraint",
-      "description": "Programmable min/max range constraints with transform/reverse_transform",
       "mode": "CUSTOM"
     },
     {
@@ -601,57 +521,6 @@
       "stage": 6,
       "class_or_fn": "sdv_pipeline.core.group_constraints.LagRelationWithinGroupConstraint",
       "description": "Enforce relationships between current and lagged values within groups",
-      "mode": "CUSTOM"
-    },
-    {
-      "name": "SELF_REFERENTIAL_HIERARCHY",
-      "params": {
-        "child_column": {
-          "type": "string",
-          "description": "Column containing child IDs"
-        },
-        "parent_column": {
-          "type": "string",
-          "description": "Column containing parent IDs"
-        },
-        "max_depth": {
-          "type": "integer",
-          "minimum": 1,
-          "default": 10,
-          "description": "Maximum hierarchy depth"
-        }
-      },
-      "implementation": "programmable",
-      "stage": 8,
-      "class_or_fn": "sdv_pipeline.core.hierarchy_constraints.SelfReferentialHierarchyConstraint",
-      "description": "Enforce valid parent-child relationships without cycles",
-      "mode": "CUSTOM"
-    },
-    {
-      "name": "HIERARCHY_DEPTH_CAP",
-      "params": {
-        "child_column": {
-          "type": "string",
-          "description": "Column containing child IDs"
-        },
-        "parent_column": {
-          "type": "string",
-          "description": "Column containing parent IDs"
-        },
-        "level_column": {
-          "type": "string",
-          "description": "Column containing hierarchy level"
-        },
-        "max_depth": {
-          "type": "integer",
-          "minimum": 1,
-          "description": "Maximum allowed hierarchy depth"
-        }
-      },
-      "implementation": "programmable",
-      "stage": 8,
-      "class_or_fn": "sdv_pipeline.core.hierarchy_constraints.HierarchyDepthCapConstraint",
-      "description": "Enforce maximum hierarchy depth with explicit level tracking",
       "mode": "CUSTOM"
     },
     {

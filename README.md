@@ -1,10 +1,10 @@
 # SDV Pipeline - Synthetic Data Generation with Constraint Enforcement
 
-A comprehensive synthetic data generation pipeline with 25+ constraint types, LLM integration, and robust post-processing enforcement for banking and financial data.
+A comprehensive synthetic data generation pipeline with 37 constraint types, LLM integration, and robust post-processing enforcement for banking and financial data.
 
 ## 🚀 **Features**
 
-- **25+ Constraint Types** - Comprehensive constraint library for data integrity
+- **37 Constraint Types** - Comprehensive constraint library for data integrity
 - **LLM Integration** - Natural language business rules → automated constraints
 - **10-Stage Processing** - Deterministic constraint enforcement pipeline
 - **Banking Domain** - Specialized for financial data patterns and regulations
@@ -84,7 +84,7 @@ python test_simulated_llm_pipeline.py
 
 ## 🎯 **Constraint Types**
 
-### **Currently Supported (42 constraints)**
+### **Currently Supported (37 constraints)**
 
 #### **🔧 Basic Value Constraints**
 - **`UNIQUE`** - Globally unique values
@@ -370,7 +370,7 @@ The system automatically translates between LLM naming conventions and implement
 # High-priority constraints (7 types)
 tests/high_priority_constraints/banking_test_dataset_7_constraints.csv
 
-# Comprehensive dataset (25+ constraint violations)
+# Comprehensive dataset (37 constraint violations)
 comprehensive_banking_test_dataset.csv
 ```
 
@@ -451,7 +451,7 @@ llm = BedrockLLMInterface(
 
 To add new constraints:
 
-1. **Define in Registry** (`registry/constraints.v1.3.0.json`)
+1. **Define in Registry** (`registry/constraints.v1.4.0.json`)
 2. **Add Parameter Translation** (`src/sdv_pipeline/core/compiler.py`)
 3. **Implement Enforcement** (`src/sdv_pipeline/core/post_processor.py`)
 4. **Add Routing** (post-processor constraint mapping)
@@ -521,11 +521,11 @@ print(f"Processing stats: {stats}")
 
 ## 🎯 **Roadmap**
 
-### **Phase 3: Advanced Constraints**
-- `SUM_EQUALS` - Column sum relationships
-- `GROUP_SUM_EQUALS` - Group-wise sum validation
-- `LAG_RELATION_WITHIN_GROUP` - Temporal relationships
-- `CHAINED_INEQUALITY` - Multi-column ordering
+### **Phase 4: Future Enhancements**
+- Enhanced hierarchy constraints for complex organizational structures
+- Advanced temporal pattern matching
+- Composite constraint optimization
+- Real-time constraint monitoring
 
 ### **Phase 4: Enterprise Features**
 - Performance optimization for large datasets

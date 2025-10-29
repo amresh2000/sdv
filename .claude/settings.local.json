@@ -14,7 +14,11 @@
       "Bash(python:*)",
       "Bash(tree:*)",
       "Bash(find:*)",
-      "Bash(rm:*)"
+      "Bash(rm:*)",
+      "Bash(comm:*)",
+      "Read(//tmp/**)",
+      "Bash(grep:*)",
+      "Bash(awk:*)"
     ],
     "deny": [],
     "ask": []

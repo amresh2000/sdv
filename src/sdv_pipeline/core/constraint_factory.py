@@ -21,12 +21,8 @@ from .group_constraints import (
     MonotonicWithinGroupConstraint,
     LagRelationWithinGroupConstraint
 )
-from .hierarchy_constraints import (
-    SelfReferentialHierarchyConstraint,
-    HierarchyDepthCapConstraint,
-    TimeGapRangeConstraint,
-    ChainedInequalityConstraint
-)
+# Note: TimeGapRangeConstraint and ChainedInequalityConstraint moved to post_processor
+# Hierarchy constraints removed as they were not fully integrated
 from .global_constraints import (
     GlobalProportionHardConstraint,
     CoverageRequiredConstraint,
@@ -45,12 +41,9 @@ class ProgrammableConstraintFactory:
         # Map constraint names to their implementation classes
         self.constraint_classes = {
             # Core programmable constraints
-            "INEQUALITY_PROG": InequalityConstraint,
             "SUM_EQUALS": SumEqualsConstraint,
             "REGEX_MATCH": RegexMatchConstraint,
             "PRECISION_STEP": PrecisionStepConstraint,
-            "SIGN_CONSTRAINT_PROG": SignConstraint,
-            "RANGE_CONST_PROG": RangeConstConstraint,
             "CO_OCCURRENCE": CoOccurrenceConstraint,
             "CATEGORY_MAP": CategoryMapConstraint,
 
@@ -61,12 +54,6 @@ class ProgrammableConstraintFactory:
             "GROUP_SUM_EQUALS": GroupSumEqualsConstraint,
             "MONOTONIC_WITHIN_GROUP": MonotonicWithinGroupConstraint,
             "LAG_RELATION_WITHIN_GROUP": LagRelationWithinGroupConstraint,
-
-            # Hierarchical and temporal constraints
-            "SELF_REFERENTIAL_HIERARCHY": SelfReferentialHierarchyConstraint,
-            "HIERARCHY_DEPTH_CAP": HierarchyDepthCapConstraint,
-            "TIME_GAP_RANGE": TimeGapRangeConstraint,
-            "CHAINED_INEQUALITY": ChainedInequalityConstraint,
 
             # Global and pattern constraints
             "GLOBAL_PROPORTION_HARD": GlobalProportionHardConstraint,
@@ -98,15 +85,7 @@ class ProgrammableConstraintFactory:
         constraint_class = self.constraint_classes[constraint_name]
 
         try:
-            if constraint_name == "INEQUALITY_PROG":
-                return constraint_class(
-                    low_column=params["low"],
-                    high_column=params["high"],
-                    strict=params.get("strict", False),
-                    epsilon=params.get("epsilon", 1e-6)
-                )
-
-            elif constraint_name == "SUM_EQUALS":
+            if constraint_name == "SUM_EQUALS":
                 return constraint_class(
                     sum_columns=params["sum_columns"],
                     target_column=params["target_column"],
@@ -124,19 +103,6 @@ class ProgrammableConstraintFactory:
                     column=params["column"],
                     decimals=params.get("decimals"),
                     step=params.get("step")
-                )
-
-            elif constraint_name == "SIGN_CONSTRAINT_PROG":
-                return constraint_class(
-                    column=params["column"],
-                    sign=params["sign"]
-                )
-
-            elif constraint_name == "RANGE_CONST_PROG":
-                return constraint_class(
-                    column=params["column"],
-                    min_value=params["min"],
-                    max_value=params["max"]
                 )
 
             elif constraint_name == "CO_OCCURRENCE":
@@ -197,36 +163,6 @@ class ProgrammableConstraintFactory:
                     target_column=params["target_column"],
                     lag=params.get("lag", 1),
                     operation=params.get("operation", "ge")
-                )
-
-            # Hierarchical and temporal constraints
-            elif constraint_name == "SELF_REFERENTIAL_HIERARCHY":
-                return constraint_class(
-                    child_column=params["child_column"],
-                    parent_column=params["parent_column"],
-                    max_depth=params.get("max_depth", 10)
-                )
-
-            elif constraint_name == "HIERARCHY_DEPTH_CAP":
-                return constraint_class(
-                    child_column=params["child_column"],
-                    parent_column=params["parent_column"],
-                    level_column=params["level_column"],
-                    max_depth=params["max_depth"]
-                )
-
-            elif constraint_name == "TIME_GAP_RANGE":
-                return constraint_class(
-                    date_column=params["date_column"],
-                    groupby_columns=params["groupby_columns"],
-                    min_gap_days=params.get("min_gap_days", 0),
-                    max_gap_days=params.get("max_gap_days", 365)
-                )
-
-            elif constraint_name == "CHAINED_INEQUALITY":
-                return constraint_class(
-                    columns=params["columns"],
-                    strict=params.get("strict", False)
                 )
 
             # Global and pattern constraints
@@ -298,12 +234,9 @@ class ProgrammableConstraintFactory:
         # Define required parameters for each constraint
         required_params = {
             # Core programmable constraints
-            "INEQUALITY_PROG": ["low", "high"],
             "SUM_EQUALS": ["sum_columns", "target_column"],
             "REGEX_MATCH": ["column", "pattern"],
             "PRECISION_STEP": ["column"],
-            "SIGN_CONSTRAINT_PROG": ["column", "sign"],
-            "RANGE_CONST_PROG": ["column", "min", "max"],
             "CO_OCCURRENCE": ["condition_column", "condition_value", "target_column", "target_value"],
             "CATEGORY_MAP": ["driver_column", "dependent_column", "category_map"],
 
@@ -314,12 +247,6 @@ class ProgrammableConstraintFactory:
             "GROUP_SUM_EQUALS": ["groupby_columns", "sum_columns", "target_column"],
             "MONOTONIC_WITHIN_GROUP": ["groupby_columns", "target_column"],
             "LAG_RELATION_WITHIN_GROUP": ["groupby_columns", "target_column"],
-
-            # Hierarchical and temporal constraints
-            "SELF_REFERENTIAL_HIERARCHY": ["child_column", "parent_column"],
-            "HIERARCHY_DEPTH_CAP": ["child_column", "parent_column", "level_column", "max_depth"],
-            "TIME_GAP_RANGE": ["date_column", "groupby_columns"],
-            "CHAINED_INEQUALITY": ["columns"],
 
             # Global and pattern constraints
             "GLOBAL_PROPORTION_HARD": ["column", "proportions"],
@@ -335,22 +262,7 @@ class ProgrammableConstraintFactory:
 
         # Constraint-specific validation
         try:
-            if constraint_name == "SIGN_CONSTRAINT_PROG" and "sign" in params:
-                valid_signs = ["pos", "neg", "nonneg", "nonpos"]
-                if params["sign"] not in valid_signs:
-                    errors["sign"] = f"Invalid sign '{params['sign']}'. Must be one of: {valid_signs}"
-
-            elif constraint_name == "RANGE_CONST_PROG":
-                if "min" in params and "max" in params:
-                    try:
-                        min_val = float(params["min"])
-                        max_val = float(params["max"])
-                        if min_val >= max_val:
-                            errors["range"] = "min must be less than max"
-                    except (ValueError, TypeError):
-                        errors["range"] = "min and max must be numeric"
-
-            elif constraint_name == "PRECISION_STEP":
+            if constraint_name == "PRECISION_STEP":
                 if "decimals" in params and params["decimals"] is not None:
                     try:
                         decimals = int(params["decimals"])
@@ -427,45 +339,6 @@ class ProgrammableConstraintFactory:
 
                 if "operation" in params and params["operation"] not in ["ge", "le", "gt", "lt", "eq"]:
                     errors["operation"] = "operation must be one of: ge, le, gt, lt, eq"
-
-            # Hierarchical constraint validations
-            elif constraint_name in ["SELF_REFERENTIAL_HIERARCHY", "HIERARCHY_DEPTH_CAP"]:
-                if "max_depth" in params:
-                    try:
-                        max_depth = int(params["max_depth"])
-                        if max_depth <= 0:
-                            errors["max_depth"] = "max_depth must be positive"
-                    except (ValueError, TypeError):
-                        errors["max_depth"] = "max_depth must be an integer"
-
-            elif constraint_name == "TIME_GAP_RANGE":
-                if "min_gap_days" in params:
-                    try:
-                        min_gap = int(params["min_gap_days"])
-                        if min_gap < 0:
-                            errors["min_gap_days"] = "min_gap_days must be non-negative"
-                    except (ValueError, TypeError):
-                        errors["min_gap_days"] = "min_gap_days must be an integer"
-
-                if "max_gap_days" in params:
-                    try:
-                        max_gap = int(params["max_gap_days"])
-                        if max_gap <= 0:
-                            errors["max_gap_days"] = "max_gap_days must be positive"
-                    except (ValueError, TypeError):
-                        errors["max_gap_days"] = "max_gap_days must be an integer"
-
-                if "min_gap_days" in params and "max_gap_days" in params:
-                    try:
-                        if int(params["min_gap_days"]) >= int(params["max_gap_days"]):
-                            errors["gap_range"] = "min_gap_days must be less than max_gap_days"
-                    except (ValueError, TypeError):
-                        pass  # Individual validation will catch type errors
-
-            elif constraint_name == "CHAINED_INEQUALITY":
-                if "columns" in params:
-                    if not isinstance(params["columns"], list) or len(params["columns"]) < 2:
-                        errors["columns"] = "columns must be a list with at least 2 elements"
 
             # Global constraint validations
             elif constraint_name == "GLOBAL_PROPORTION_HARD":
