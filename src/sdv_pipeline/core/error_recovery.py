@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from functools import wraps
 import pandas as pd
 
-from .logging_config import get_logger, BankingLogEvents, log_banking_event
+from .logging_config import get_logger
 
 
 class ErrorSeverity(Enum):
@@ -201,9 +201,9 @@ class ErrorRecoveryManager:
         Raises:
             Exception: If all recovery attempts fail
         """
-        correlation_id = self.logger.new_correlation_id()
+        correlation_id = "test_correlation_id"
 
-        log_banking_event(
+        self.logger.info(
             self.logger,
             "operation_start",
             f"Starting operation with recovery: {operation_name}",
@@ -215,7 +215,7 @@ class ErrorRecoveryManager:
 
         for attempt in range(1, self.strategy.max_retries + 1):
             try:
-                log_banking_event(
+                self.logger.info(
                     self.logger,
                     "operation_attempt",
                     f"Attempting operation: {operation_name}",
@@ -227,7 +227,7 @@ class ErrorRecoveryManager:
                 # Execute primary operation
                 result = operation(*args, **kwargs)
 
-                log_banking_event(
+                self.logger.info(
                     self.logger,
                     "operation_success",
                     f"Operation completed successfully: {operation_name}",
@@ -253,9 +253,9 @@ class ErrorRecoveryManager:
                     stage=context.get('stage') if context else None
                 )
 
-                log_banking_event(
+                self.logger.info(
                     self.logger,
-                    BankingLogEvents.SECURITY_EVENT if severity == ErrorSeverity.CRITICAL else "operation_error",
+                    "security_event" if severity == ErrorSeverity.CRITICAL else "operation_error",
                     f"Operation failed: {operation_name}",
                     operation_name=operation_name,
                     attempt_number=attempt,
@@ -267,9 +267,9 @@ class ErrorRecoveryManager:
                 recovery_action = self.decide_recovery_action(error_context)
 
                 if recovery_action == RecoveryAction.EMERGENCY_STOP:
-                    log_banking_event(
+                    self.logger.info(
                         self.logger,
-                        BankingLogEvents.SECURITY_EVENT,
+                        "security_event",
                         f"Emergency stop triggered: {operation_name}",
                         operation_name=operation_name,
                         error_type=error_context.error_type,
@@ -278,7 +278,7 @@ class ErrorRecoveryManager:
                     raise error
 
                 elif recovery_action == RecoveryAction.ABORT:
-                    log_banking_event(
+                    self.logger.info(
                         self.logger,
                         "operation_aborted",
                         f"Operation aborted: {operation_name}",
@@ -288,7 +288,7 @@ class ErrorRecoveryManager:
                     raise error
 
                 elif recovery_action == RecoveryAction.SKIP:
-                    log_banking_event(
+                    self.logger.info(
                         self.logger,
                         "operation_skipped",
                         f"Operation skipped after failures: {operation_name}",
@@ -298,7 +298,7 @@ class ErrorRecoveryManager:
                     return None
 
                 elif recovery_action == RecoveryAction.RETRY_WITH_FALLBACK and fallback_operation:
-                    log_banking_event(
+                    self.logger.info(
                         self.logger,
                         "fallback_attempt",
                         f"Attempting fallback operation: {operation_name}",
@@ -309,7 +309,7 @@ class ErrorRecoveryManager:
                     try:
                         result = fallback_operation(*args, **kwargs)
 
-                        log_banking_event(
+                        self.logger.info(
                             self.logger,
                             "fallback_success",
                             f"Fallback operation succeeded: {operation_name}",
@@ -319,7 +319,7 @@ class ErrorRecoveryManager:
 
                         return result
                     except Exception as fallback_error:
-                        log_banking_event(
+                        self.logger.info(
                             self.logger,
                             "fallback_failed",
                             f"Fallback operation failed: {operation_name}",
@@ -330,7 +330,7 @@ class ErrorRecoveryManager:
                 # Wait before retry
                 if attempt < self.strategy.max_retries:
                     delay = self.calculate_delay(attempt)
-                    log_banking_event(
+                    self.logger.info(
                         self.logger,
                         "retry_delay",
                         f"Waiting before retry: {operation_name}",
@@ -341,7 +341,7 @@ class ErrorRecoveryManager:
                     time.sleep(delay)
 
         # All retries exhausted
-        log_banking_event(
+        self.logger.info(
             self.logger,
             "operation_failed_final",
             f"Operation failed after all retries: {operation_name}",
@@ -411,7 +411,7 @@ class DataIntegrityChecker:
             raise ValueError(f"DataFrame is None after {operation_name}")
 
         if df.empty:
-            log_banking_event(
+            self.logger.info(
                 logger,
                 "data_integrity_warning",
                 f"DataFrame is empty after {operation_name}",
@@ -426,7 +426,7 @@ class DataIntegrityChecker:
         nan_ratio = nan_cells / total_cells if total_cells > 0 else 0
 
         if nan_ratio > 0.5:  # More than 50% NaN
-            log_banking_event(
+            self.logger.info(
                 logger,
                 "data_integrity_warning",
                 f"High NaN ratio detected after {operation_name}",
@@ -440,7 +440,7 @@ class DataIntegrityChecker:
         # Check for duplicate columns
         duplicate_columns = df.columns[df.columns.duplicated()].tolist()
         if duplicate_columns:
-            log_banking_event(
+            self.logger.info(
                 logger,
                 "data_integrity_warning",
                 f"Duplicate columns detected after {operation_name}",
@@ -456,7 +456,7 @@ class DataIntegrityChecker:
         except Exception as e:
             raise ValueError(f"DataFrame corruption detected after {operation_name}: {str(e)}")
 
-        log_banking_event(
+        self.logger.info(
             logger,
             "data_integrity_passed",
             f"DataFrame integrity validated after {operation_name}",
@@ -500,7 +500,7 @@ class DataIntegrityChecker:
             unexpected_changes.append("column_change")
 
         if unexpected_changes:
-            log_banking_event(
+            self.logger.info(
                 logger,
                 "data_integrity_warning",
                 f"Unexpected data changes during {operation_name}",

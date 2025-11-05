@@ -1,18 +1,18 @@
 {
-  "registry_version": "1.4.0",
+  "registry_version": "1.5.0",
   "constraints": [
     {
       "name": "INEQUALITY",
       "params": {
-        "low": {
+        "low_column_name": {
           "type": "string",
           "description": "Column name for lower bound"
         },
-        "high": {
+        "high_column_name": {
           "type": "string",
           "description": "Column name for upper bound"
         },
-        "strict": {
+        "strict_boundaries": {
           "type": "boolean",
           "description": "Use strict inequality (<)",
           "default": false
@@ -20,73 +20,77 @@
       },
       "implementation": "sdv_builtin",
       "stage": 2,
-      "class_or_fn": "sdv.constraints.Inequality",
+      "class_or_fn": "sdv.cag.Inequality",
       "description": "Enforce low <= high (or strict <)",
-      "mode": "SDV"
+      "mode": "SDV",
+      "sdv_system": "cag"
     },
     {
       "name": "RANGE_CONST",
       "params": {
-        "column": {
+        "low_column_name": {
           "type": "string",
-          "description": "Column name"
+          "description": "Low boundary column name"
         },
-        "min": {
-          "type": [
-            "number",
-            "string"
-          ],
-          "description": "Minimum value"
+        "middle_column_name": {
+          "type": "string",
+          "description": "Middle value column name"
         },
-        "max": {
-          "type": [
-            "number",
-            "string"
-          ],
-          "description": "Maximum value"
+        "high_column_name": {
+          "type": "string",
+          "description": "High boundary column name"
+        },
+        "strict_boundaries": {
+          "type": "boolean",
+          "description": "Whether boundaries are strict",
+          "default": true
         }
       },
       "implementation": "sdv_builtin",
       "stage": 1,
-      "class_or_fn": "sdv.constraints.ScalarRange",
-      "description": "Enforce min <= column <= max with constants",
-      "mode": "SDV"
+      "class_or_fn": "sdv.cag.Range",
+      "description": "Enforce range constraint across three columns (low <= middle <= high)",
+      "mode": "SDV",
+      "sdv_system": "cag"
     },
     {
       "name": "UNIQUE",
       "params": {
-        "column": {
-          "type": "string",
-          "description": "Column name"
-        }
-      },
-      "implementation": "sdv_builtin",
-      "stage": 6,
-      "class_or_fn": "sdv.constraints.Unique",
-      "description": "Enforce column values are globally unique",
-      "mode": "SDV"
-    },
-    {
-      "name": "UNIQUE_COMBINATIONS",
-      "params": {
-        "columns": {
+        "column_names": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "Column names"
+          "description": "Column names for global uniqueness"
         }
       },
-      "implementation": "sdv_builtin",
+      "implementation": "postprocessor",
+      "stage": 10,
+      "class_or_fn": "sdv_pipeline.core.post_processor.ConstraintEnforcer.enforce_unique",
+      "description": "Enforce column values are globally unique through ID regeneration",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "UNIQUE_COMBINATIONS",
+      "params": {
+        "column_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Column names for unique combinations"
+        }
+      },
+      "implementation": "programmable",
       "stage": 6,
-      "class_or_fn": "sdv.constraints.UniqueCombinations",
+      "class_or_fn": "sdv_pipeline.core.programmable_constraints.UniqueCombinationsConstraint",
       "description": "Enforce tuple across columns is globally unique",
-      "mode": "SDV"
+      "mode": "CUSTOM"
     },
     {
       "name": "FIXED_COMBINATIONS",
       "params": {
-        "columns": {
+        "column_names": {
           "type": "array",
           "items": {
             "type": "string"
@@ -96,12 +100,33 @@
       },
       "implementation": "sdv_builtin",
       "stage": 5,
-      "class_or_fn": "sdv.constraints.FixedCombinations",
+      "class_or_fn": "sdv.cag.FixedCombinations",
       "description": "Only allow value combinations seen in training",
-      "mode": "SDV"
+      "mode": "SDV",
+      "sdv_system": "cag"
     },
     {
       "name": "FIXED_INCREMENTS",
+      "params": {
+        "column_name": {
+          "type": "string",
+          "description": "Column name"
+        },
+        "increment_value": {
+          "type": "number",
+          "description": "Increment value (must be whole number for SDV)"
+        }
+      },
+      "implementation": "sdv_builtin",
+      "stage": 7,
+      "class_or_fn": "sdv.cag.FixedIncrements",
+      "description": "Values must be multiples of increment (SDV CAG version)",
+      "mode": "SDV",
+      "sdv_system": "cag",
+      "fallback": "postprocessor"
+    },
+    {
+      "name": "FIXED_INCREMENTS_POST",
       "params": {
         "column": {
           "type": "string",
@@ -115,11 +140,30 @@
       "implementation": "postprocessor",
       "stage": 7,
       "class_or_fn": "sdv_pipeline.core.post_processor.ConstraintEnforcer.enforce_fixed_increments",
-      "description": "Values must be multiples of increment",
+      "description": "Values must be multiples of increment (post-processing version)",
       "mode": "CUSTOM"
     },
     {
       "name": "ONE_HOT_ENCODING",
+      "params": {
+        "column_names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Column names"
+        }
+      },
+      "implementation": "sdv_builtin",
+      "stage": 4,
+      "class_or_fn": "sdv.cag.OneHotEncoding",
+      "description": "Binary columns form a one-hot group (SDV CAG version)",
+      "mode": "SDV",
+      "sdv_system": "cag",
+      "fallback": "postprocessor"
+    },
+    {
+      "name": "ONE_HOT_ENCODING_POST",
       "params": {
         "columns": {
           "type": "array",
@@ -137,7 +181,7 @@
       "implementation": "postprocessor",
       "stage": 4,
       "class_or_fn": "sdv_pipeline.core.post_processor.ConstraintEnforcer.enforce_one_hot_encoding",
-      "description": "Binary columns form a one-hot group",
+      "description": "Binary columns form a one-hot group (post-processing version)",
       "mode": "CUSTOM"
     },
     {
@@ -346,10 +390,10 @@
           "description": "Template for ID generation"
         }
       },
-      "implementation": "programmable",
-      "stage": 6,
-      "class_or_fn": "sdv_pipeline.core.group_constraints.GroupCardinalityConstraint",
-      "description": "Enforce fixed cardinality per group with ID regeneration",
+      "implementation": "postprocessor",
+      "stage": 8,
+      "class_or_fn": "sdv_pipeline.core.post_processor.ConstraintEnforcer.enforce_group_cardinality",
+      "description": "Enforce fixed cardinality per group through deterministic balancing",
       "mode": "CUSTOM"
     },
     {
@@ -451,6 +495,7 @@
       },
       "implementation": "postprocessor",
       "stage": 6,
+      "class_or_fn": "sdv_pipeline.core.post_processor.ConstraintEnforcer.enforce_group_same_values",
       "description": "Enforce same values within groups for specified columns",
       "mode": "CUSTOM"
     },
@@ -894,6 +939,33 @@
       "stage": 6,
       "class_or_fn": "RatioBoundConstraint",
       "description": "Constrain ratio between two columns",
+      "mode": "CUSTOM"
+    },
+    {
+      "name": "SCALAR_RANGE",
+      "params": {
+        "column": {
+          "type": "string",
+          "description": "Column name to constrain"
+        },
+        "min_value": {
+          "type": "number",
+          "description": "Minimum allowed value"
+        },
+        "max_value": {
+          "type": "number",
+          "description": "Maximum allowed value"
+        },
+        "strict_boundaries": {
+          "type": "boolean",
+          "description": "Use strict inequality (< >)",
+          "default": false
+        }
+      },
+      "implementation": "programmable",
+      "stage": 2,
+      "class_or_fn": "ScalarRangeConstraint",
+      "description": "Enforce scalar value range bounds (min <= column <= max)",
       "mode": "CUSTOM"
     }
   ]

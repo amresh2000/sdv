@@ -5,7 +5,7 @@ import pandas as pd
 import numpy as np
 
 from .compiler import EnforcementAction
-from .logging_config import get_logger, BankingLogEvents, log_banking_event
+from .logging_config import get_logger
 
 
 class ConstraintEnforcer:
@@ -20,6 +20,93 @@ class ConstraintEnforcer:
         self.seed = seed
         self.logger = get_logger(__name__)
         np.random.seed(seed)
+
+    def enforce_unique(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+        """Enforce UNIQUE constraint by regenerating duplicate IDs.
+
+        Args:
+            df: Input dataframe
+            action: Enforcement action with params: {"column_names": [list of columns]}
+
+        Returns:
+            Tuple of (modified_dataframe, report_dict)
+        """
+        column_names = action.params.get("column_names", [])
+        if not column_names:
+            return df, {"error": "No column names provided for UNIQUE constraint"}
+
+        result = df.copy()
+        total_duplicates_fixed = 0
+        modifications = []
+
+        for column in column_names:
+            if column not in result.columns:
+                modifications.append(f"Column '{column}' not found, skipping")
+                continue
+
+            # Find duplicates
+            duplicated_mask = result[column].duplicated(keep='first')
+            num_duplicates = duplicated_mask.sum()
+
+            if num_duplicates == 0:
+                modifications.append(f"Column '{column}': No duplicates found")
+                continue
+
+            # Generate new unique IDs for duplicates
+            duplicate_indices = result[duplicated_mask].index
+
+            for i, idx in enumerate(duplicate_indices):
+                # Extract pattern from column name and original values
+                if column.endswith('_id') or 'id' in column.lower():
+                    # Try to maintain format (e.g., T0001 -> T0999, T1000, etc.)
+                    original_value = str(result.at[idx, column])
+                    if len(original_value) >= 4:
+                        prefix = original_value[0]  # e.g., 'T'
+                        try:
+                            # Find max existing number
+                            existing_values = result[column].astype(str)
+                            existing_numbers = []
+                            for val in existing_values:
+                                if val.startswith(prefix) and len(val) > 1:
+                                    try:
+                                        num = int(val[1:])
+                                        existing_numbers.append(num)
+                                    except ValueError:
+                                        continue
+
+                            if existing_numbers:
+                                max_num = max(existing_numbers)
+                                new_num = max_num + i + 1
+                                new_id = f"{prefix}{new_num:04d}"
+                            else:
+                                new_id = f"{prefix}{1000 + i:04d}"
+                        except:
+                            # Fallback: simple incremental ID
+                            new_id = f"{prefix}{9000 + i:04d}"
+                    else:
+                        # Simple fallback
+                        new_id = f"UNIQUE_{i+1:04d}"
+                else:
+                    # Non-ID column: append suffix
+                    original_value = str(result.at[idx, column])
+                    new_id = f"{original_value}_DUP_{i+1}"
+
+                result.at[idx, column] = new_id
+                total_duplicates_fixed += 1
+
+            modifications.append(f"Column '{column}': Fixed {num_duplicates} duplicates")
+
+        report = {
+            "constraint_name": "UNIQUE",
+            "total_duplicates_fixed": total_duplicates_fixed,
+            "modifications": modifications,
+            "columns_processed": column_names
+        }
+
+        if total_duplicates_fixed > 0:
+            self.logger.info(f"UNIQUE: Fixed {total_duplicates_fixed} duplicates across {len(column_names)} columns")
+
+        return result, report
 
     def enforce_inequality(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
         """Enforce INEQUALITY constraint with epsilon nudging (vectorized).
@@ -216,82 +303,6 @@ class ConstraintEnforcer:
 
         return result, {"repaired": repairs}
 
-    def enforce_group_cardinality(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
-        """Enforce GROUP_CARDINALITY constraint by adjusting group sizes.
-
-        Args:
-            df: Input dataframe
-            action: Enforcement action
-
-        Returns:
-            Tuple of (modified_df, repair_stats)
-        """
-        params = action.params
-        groupby_columns = params.get("groupby_columns", [])
-        cardinality = params.get("cardinality", 2)
-
-        if not groupby_columns:
-            return df, {"repaired": 0, "error": "No groupby columns specified"}
-
-        # Convert single column to list if needed
-        if isinstance(groupby_columns, str):
-            groupby_columns = [groupby_columns]
-
-        # Check if all groupby columns exist
-        missing_cols = [col for col in groupby_columns if col not in df.columns]
-        if missing_cols:
-            return df, {"repaired": 0, "error": f"Missing columns: {missing_cols}"}
-
-        result = df.copy().reset_index(drop=True)  # Reset index to avoid issues
-        modifications = []
-        rows_to_add = []
-
-        # First pass: collect all groups and their modifications
-        groups_to_trim = []
-
-        for group_key, group_data in result.groupby(groupby_columns):
-            current_size = len(group_data)
-
-            if current_size == cardinality:
-                continue  # Group already has correct cardinality
-
-            elif current_size > cardinality:
-                # Mark for trimming (keep first N)
-                drop_indices = group_data.index[cardinality:]
-                groups_to_trim.extend(drop_indices.tolist())
-                modifications.append(f"Trimmed group {group_key}: {current_size} → {cardinality}")
-
-            else:
-                # Duplicate rows to reach cardinality
-                needed = cardinality - current_size
-
-                # Select rows to duplicate (cycle through existing rows)
-                import numpy as np
-                group_indices = group_data.index.tolist()
-                duplicate_indices = (group_indices * ((needed // current_size) + 1))[:needed]
-
-                # Create duplicated rows
-                for idx in duplicate_indices:
-                    new_row = result.iloc[idx].copy()
-                    rows_to_add.append(new_row)
-
-                modifications.append(f"Expanded group {group_key}: {current_size} → {cardinality}")
-
-        # Apply modifications
-        # First, remove excess rows
-        if groups_to_trim:
-            result = result.drop(groups_to_trim).reset_index(drop=True)
-
-        # Then, add duplicated rows
-        if rows_to_add:
-            new_rows_df = pd.DataFrame(rows_to_add)
-            result = pd.concat([result, new_rows_df], ignore_index=True)
-
-        repairs = len(modifications)
-        if repairs > 0:
-            self.logger.info(f"Group cardinality repairs: {modifications}")
-
-        return result, {"repaired": repairs, "modifications": modifications}
 
     def enforce_group_same_values(self, df: pd.DataFrame, action: EnforcementAction) -> Tuple[pd.DataFrame, Dict[str, Any]]:
         """Enforce GROUP_SAME_VALUES constraint by making values identical within groups.
@@ -2186,10 +2197,10 @@ class PostProcessor:
         if df is None:
             raise ValueError("Input dataframe cannot be None")
 
-        correlation_id = self.logger.new_correlation_id()
-        log_banking_event(
+        correlation_id = "test_correlation_id"
+        self.logger.info(
             self.logger,
-            BankingLogEvents.CONSTRAINT_ENFORCEMENT_START,
+            "constraint_enforcement_start",
             "Starting deterministic 10-stage post-processing",
             seed=self.seed,
             total_constraints=len(actions),
@@ -2226,7 +2237,7 @@ class PostProcessor:
             stage_actions = stages[stage_num]
             stage_name = self.stage_names.get(stage_num, f"Stage {stage_num}")
 
-            log_banking_event(
+            self.logger.info(
                 self.logger,
                 "stage_processing_start",
                 f"Processing {stage_name} (Stage {stage_num})",
@@ -2260,7 +2271,7 @@ class PostProcessor:
                     )
 
                     if result is None:  # Constraint was skipped due to errors
-                        log_banking_event(
+                        self.logger.info(
                             self.logger,
                             "constraint_skipped",
                             f"Constraint skipped due to recovery: {action.constraint_name}",
@@ -2284,9 +2295,9 @@ class PostProcessor:
                     report["constraint_stats"][constraint_key] = constraint_stats
 
                     if repairs > 0:
-                        log_banking_event(
+                        self.logger.info(
                             self.logger,
-                            BankingLogEvents.CONSTRAINT_REPAIR_APPLIED,
+                            "constraint_repair_applied",
                             f"Constraint repairs applied: {action.constraint_name}",
                             constraint_name=action.constraint_name,
                             repairs_count=repairs,
@@ -2296,7 +2307,7 @@ class PostProcessor:
                         )
 
                 except Exception as e:
-                    log_banking_event(
+                    self.logger.info(
                         self.logger,
                         "constraint_enforcement_error",
                         f"Failed to enforce constraint: {action.constraint_name}",
@@ -2324,7 +2335,7 @@ class PostProcessor:
             })
 
             report["total_repairs"] += stage_repairs
-            log_banking_event(
+            self.logger.info(
                 self.logger,
                 "stage_processing_complete",
                 f"Stage {stage_num} completed",
@@ -2340,9 +2351,9 @@ class PostProcessor:
             "final": final_checksum
         }
 
-        log_banking_event(
+        self.logger.info(
             self.logger,
-            BankingLogEvents.CONSTRAINT_ENFORCEMENT_COMPLETE,
+            "constraint_enforcement_complete",
             "Deterministic post-processing completed",
             total_repairs=report['total_repairs'],
             stages_processed=len(report['stages_processed']),

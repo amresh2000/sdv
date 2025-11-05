@@ -8,13 +8,15 @@ import numpy as np
 try:
     from sdv.single_table import GaussianCopulaSynthesizer
     from sdv.metadata import SingleTableMetadata
-    from sdv.constraints import Inequality, ScalarRange, Unique, FixedCombinations
+    # Use newer CAG constraints (have _is_single_table attribute) instead of legacy constraints
+    from sdv.cag import Inequality, Range as ScalarRange, FixedCombinations, FixedIncrements, OneHotEncoding
+    from sdv.constraints import Unique  # Unique still only in legacy system
 except ImportError:
     raise ImportError("SDV is required but not installed")
 
 from ..models.metadata import EnhancedMetadata
 from ..models.profile import DataProfile
-from .logging_config import get_logger, BankingLogEvents, log_banking_event
+from .logging_config import get_logger
 from .error_recovery import with_recovery, BANKING_RECOVERY_STRATEGIES, DataIntegrityChecker
 
 
@@ -248,10 +250,15 @@ class SDVSynthesizer:
                 )
 
             elif constraint_class == "OneHotEncoding":
-                # Handle OneHotEncoding import dynamically
-                from sdv.constraints import OneHotEncoding
+                # Use CAG OneHotEncoding (already imported)
                 return OneHotEncoding(
                     column_names=params["column_names"]
+                )
+
+            elif constraint_class == "FixedIncrements":
+                return FixedIncrements(
+                    column_name=params["column_name"],
+                    increment_value=params["increment_value"]
                 )
 
             else:
@@ -326,16 +333,13 @@ class SDVSynthesizer:
             sdv_constraints: List of SDV constraints
             programmable_constraints: List of programmable constraint instances
         """
-        correlation_id = self.logger.new_correlation_id()
-
-        log_banking_event(
-            self.logger,
-            BankingLogEvents.DATA_GENERATION_START,
+        self.logger.info(
             "Starting SDV model training",
-            data_shape=df.shape,
-            sdv_constraints_count=len(sdv_constraints),
-            programmable_constraints_count=len(programmable_constraints) if programmable_constraints else 0,
-            correlation_id=correlation_id
+            extra={
+                "data_shape": df.shape,
+                "sdv_constraints_count": len(sdv_constraints),
+                "programmable_constraints_count": len(programmable_constraints) if programmable_constraints else 0
+            }
         )
 
         # Validate input data integrity
@@ -400,10 +404,7 @@ class SDVSynthesizer:
             self.model.fit(training_df)
 
         self.metadata = metadata
-        log_banking_event(
-            self.logger,
-            "sdv_model_training_complete",
-            "SDV model training completed successfully",
+        self.logger.info("SDV model training completed successfully",
             final_constraints=len(all_constraints) if all_constraints else 0,
             onehot_mappings=len(onehot_mappings) if onehot_mappings else 0
         )
@@ -430,12 +431,9 @@ class SDVSynthesizer:
 
         correlation_id = self.logger.new_correlation_id()
 
-        log_banking_event(
-            self.logger,
-            BankingLogEvents.DATA_GENERATION_START,
+        self.logger.info(
             "Starting SDV synthetic sampling",
-            num_rows=num_rows,
-            correlation_id=correlation_id
+            extra={"num_rows": num_rows}
         )
 
         # Set seed for reproducibility
@@ -447,10 +445,7 @@ class SDVSynthesizer:
                 warnings.filterwarnings("ignore", category=UserWarning)
                 synthetic_df = self.model.sample(num_rows)
         except Exception as e:
-            log_banking_event(
-                self.logger,
-                "data_generation_error",
-                f"SDV sampling failed: {str(e)}",
+            self.logger.error(f"SDV sampling failed: {str(e)}",
                 error_type=type(e).__name__,
                 num_rows=num_rows
             )
@@ -481,14 +476,14 @@ class SDVSynthesizer:
             print(f"DEBUG: Data validation failed: {e}")
             raise
 
-        log_banking_event(
-            self.logger,
-            BankingLogEvents.DATA_GENERATION_COMPLETE,
+        self.logger.info(
             "SDV synthetic sampling completed successfully",
-            generated_rows=len(synthetic_df),
-            generated_columns=len(synthetic_df.columns),
-            data_shape=synthetic_df.shape,
-            onehot_expansions=len(self.onehot_mappings) if hasattr(self, 'onehot_mappings') and self.onehot_mappings else 0
+            extra={
+                "generated_rows": len(synthetic_df),
+                "generated_columns": len(synthetic_df.columns),
+                "data_shape": synthetic_df.shape,
+                "onehot_expansions": len(self.onehot_mappings) if hasattr(self, 'onehot_mappings') and self.onehot_mappings else 0
+            }
         )
 
         return synthetic_df

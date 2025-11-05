@@ -275,9 +275,21 @@ class ConstraintSatisfactionEvaluator:
                 return self._evaluate_one_hot_encoding_csr(df, action)
             elif action.constraint_name == "SIGN_CONSTRAINT":
                 return self._evaluate_sign_constraint_csr(df, action)
+            elif action.constraint_name == "UNIQUE":
+                return self._evaluate_unique_csr(df, action)
+            elif action.constraint_name == "GROUP_CARDINALITY":
+                return self._evaluate_group_cardinality_csr(df, action)
+            elif action.constraint_name == "GROUP_SAME_VALUES":
+                return self._evaluate_group_same_values_csr(df, action)
+            elif action.constraint_name == "SCALAR_RANGE":
+                return self._evaluate_scalar_range_csr(df, action)
+            elif action.constraint_name == "VALUE_IN_SET":
+                return self._evaluate_value_in_set_csr(df, action)
+            elif action.constraint_name == "REGEX_MATCH":
+                return self._evaluate_regex_match_csr(df, action)
             else:
                 self.logger.warning(f"CSR evaluation not implemented for {action.constraint_name}")
-                return 1.0
+                return 0.0  # Return 0.0 for missing implementations to properly indicate failure
         except Exception as e:
             self.logger.error(f"Error evaluating CSR for {action.constraint_name}: {str(e)}")
             return 0.0
@@ -339,8 +351,14 @@ class ConstraintSatisfactionEvaluator:
         # Overall pass/fail determination
         overall_passed = hard_constraints_failed == 0
 
+        # Calculate overall compliance rate
+        total_constraints = len(actions)
+        total_passed = hard_constraints_passed + soft_constraints_passed
+        overall_compliance = total_passed / total_constraints if total_constraints > 0 else 0.0
+
         report = {
             "constraint_results": constraint_results,
+            "overall_compliance": overall_compliance,
             "summary": {
                 "total_constraints": len(actions),
                 "hard_constraints_passed": hard_constraints_passed,
@@ -348,6 +366,7 @@ class ConstraintSatisfactionEvaluator:
                 "soft_constraints_passed": soft_constraints_passed,
                 "soft_constraints_failed": soft_constraints_failed,
                 "overall_passed": overall_passed,
+                "overall_compliance": overall_compliance,
                 "csr_threshold": csr_threshold
             }
         }
@@ -358,3 +377,146 @@ class ConstraintSatisfactionEvaluator:
             self.logger.warning(f"✗ {hard_constraints_failed} HARD constraints failed CSR threshold")
 
         return report
+
+    def _evaluate_unique_csr(self, df: pd.DataFrame, action: EnforcementAction) -> float:
+        """Evaluate CSR for UNIQUE constraint."""
+        try:
+            column_names = action.params.get('column_names', [])
+            if not column_names:
+                return 0.0
+
+            total_violations = 0
+            total_rows = len(df)
+
+            for column in column_names:
+                if column in df.columns:
+                    duplicates = df[column].duplicated().sum()
+                    total_violations += duplicates
+
+            if total_rows == 0:
+                return 1.0
+
+            violation_rate = total_violations / total_rows
+            return max(0.0, 1.0 - violation_rate)
+        except Exception as e:
+            self.logger.error(f"Error evaluating UNIQUE CSR: {e}")
+            return 0.0
+
+    def _evaluate_group_cardinality_csr(self, df: pd.DataFrame, action: EnforcementAction) -> float:
+        """Evaluate CSR for GROUP_CARDINALITY constraint."""
+        try:
+            groupby_columns = action.params.get('groupby_columns', [])
+            target_cardinality = action.params.get('cardinality', 2)
+
+            if not groupby_columns or not all(col in df.columns for col in groupby_columns):
+                return 0.0
+
+            group_counts = df.groupby(groupby_columns).size()
+            correct_cardinality = (group_counts == target_cardinality).sum()
+            total_groups = len(group_counts)
+
+            if total_groups == 0:
+                return 1.0
+
+            return correct_cardinality / total_groups
+        except Exception as e:
+            self.logger.error(f"Error evaluating GROUP_CARDINALITY CSR: {e}")
+            return 0.0
+
+    def _evaluate_group_same_values_csr(self, df: pd.DataFrame, action: EnforcementAction) -> float:
+        """Evaluate CSR for GROUP_SAME_VALUES constraint."""
+        try:
+            groupby_columns = action.params.get('groupby_columns', [])
+            target_columns = action.params.get('target_columns', [])
+
+            if not groupby_columns or not target_columns:
+                return 0.0
+
+            if not all(col in df.columns for col in groupby_columns + target_columns):
+                return 0.0
+
+            violations = 0
+            total_groups = 0
+
+            for _, group in df.groupby(groupby_columns):
+                total_groups += 1
+                for target_col in target_columns:
+                    if target_col in group.columns:
+                        unique_values = group[target_col].nunique()
+                        if unique_values > 1:
+                            violations += 1
+
+            if total_groups == 0:
+                return 1.0
+
+            max_possible_violations = total_groups * len(target_columns)
+            violation_rate = violations / max_possible_violations
+            return max(0.0, 1.0 - violation_rate)
+        except Exception as e:
+            self.logger.error(f"Error evaluating GROUP_SAME_VALUES CSR: {e}")
+            return 0.0
+
+    def _evaluate_scalar_range_csr(self, df: pd.DataFrame, action: EnforcementAction) -> float:
+        """Evaluate CSR for SCALAR_RANGE constraint."""
+        try:
+            column = action.params.get('column')
+            min_value = action.params.get('min_value')
+            max_value = action.params.get('max_value')
+
+            if not column or column not in df.columns:
+                return 0.0
+
+            col_data = df[column]
+            if len(col_data) == 0:
+                return 1.0
+
+            violations = 0
+            if min_value is not None:
+                violations += (col_data < min_value).sum()
+            if max_value is not None:
+                violations += (col_data > max_value).sum()
+
+            violation_rate = violations / len(col_data)
+            return max(0.0, 1.0 - violation_rate)
+        except Exception as e:
+            self.logger.error(f"Error evaluating SCALAR_RANGE CSR: {e}")
+            return 0.0
+
+    def _evaluate_value_in_set_csr(self, df: pd.DataFrame, action: EnforcementAction) -> float:
+        """Evaluate CSR for VALUE_IN_SET constraint."""
+        try:
+            column = action.params.get('column')
+            value_set = action.params.get('value_set', [])
+
+            if not column or column not in df.columns or not value_set:
+                return 0.0
+
+            col_data = df[column]
+            if len(col_data) == 0:
+                return 1.0
+
+            valid_values = col_data.isin(value_set).sum()
+            return valid_values / len(col_data)
+        except Exception as e:
+            self.logger.error(f"Error evaluating VALUE_IN_SET CSR: {e}")
+            return 0.0
+
+    def _evaluate_regex_match_csr(self, df: pd.DataFrame, action: EnforcementAction) -> float:
+        """Evaluate CSR for REGEX_MATCH constraint."""
+        try:
+            import re
+            column = action.params.get('column')
+            pattern = action.params.get('pattern')
+
+            if not column or column not in df.columns or not pattern:
+                return 0.0
+
+            col_data = df[column].astype(str)
+            if len(col_data) == 0:
+                return 1.0
+
+            matches = col_data.str.match(pattern).sum()
+            return matches / len(col_data)
+        except Exception as e:
+            self.logger.error(f"Error evaluating REGEX_MATCH CSR: {e}")
+            return 0.0

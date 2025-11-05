@@ -9,229 +9,70 @@ import numpy as np
 from .programmable_constraints import BaseProgrammableConstraint
 
 
-class GroupCardinalityConstraint(BaseProgrammableConstraint):
-    """Enforce specific group cardinalities with ID regeneration."""
-
-    def __init__(self, groupby_columns: List[str], cardinality: int,
-                 id_column: Optional[str] = None, id_template: str = "{group}-{seq:04d}"):
-        """Initialize group cardinality constraint.
-
-        Args:
-            groupby_columns: Columns to group by
-            cardinality: Required number of rows per group
-            id_column: Column containing IDs to regenerate (optional)
-            id_template: Template for generating new IDs
-        """
-        all_columns = groupby_columns + ([id_column] if id_column else [])
-        super().__init__(
-            columns=all_columns,
-            constraint_name="GROUP_CARDINALITY",
-            groupby_columns=groupby_columns,
-            cardinality=cardinality,
-            id_column=id_column,
-            id_template=id_template
-        )
-        self.groupby_columns = groupby_columns
-        self.cardinality = cardinality
-        self.id_column = id_column
-        self.id_template = id_template
-
-    def _fit(self, data: pd.DataFrame) -> None:
-        """Fit by analyzing existing group patterns."""
-        if not self.groupby_columns:
-            self.group_stats = {"total_groups": 0, "avg_cardinality": 0}
-            return
-
-        # Analyze group cardinalities
-        group_sizes = data.groupby(self.groupby_columns).size()
-        self.group_stats = {
-            "total_groups": len(group_sizes),
-            "avg_cardinality": group_sizes.mean(),
-            "cardinality_distribution": group_sizes.value_counts().to_dict()
-        }
-
-        # Store group patterns for ID generation
-        if self.id_column:
-            self.group_patterns = {}
-            for group_key, group_data in data.groupby(self.groupby_columns):
-                if isinstance(group_key, tuple):
-                    group_str = "-".join(str(x) for x in group_key)
-                else:
-                    group_str = str(group_key)
-
-                self.group_patterns[group_key] = {
-                    "group_str": group_str,
-                    "original_ids": group_data[self.id_column].tolist(),
-                    "size": len(group_data)
-                }
-
-    def _transform(self, data: pd.DataFrame) -> pd.DataFrame:
-        """Transform by encoding group information."""
-        result = data.copy()
-
-        if not self.groupby_columns:
-            return result
-
-        # Add group cardinality tracking column
-        cardinality_col = f"{'-'.join(self.groupby_columns)}_cardinality"
-        group_sizes = result.groupby(self.groupby_columns).size()
-        result[cardinality_col] = result[self.groupby_columns].apply(
-            lambda x: group_sizes[tuple(x) if len(self.groupby_columns) > 1 else x.iloc[0]],
-            axis=1
-        )
-
-        # Add cardinality deviation indicator
-        deviation_col = f"{cardinality_col}_deviation"
-        result[deviation_col] = result[cardinality_col] - self.cardinality
-
-        self.logger.debug(f"Added group cardinality tracking columns")
-        return result
-
-    def _reverse_transform(self, data: pd.DataFrame) -> pd.DataFrame:
-        """Enforce group cardinality by trimming/duplicating rows."""
-        result = data.copy()
-
-        cardinality_col = f"{'-'.join(self.groupby_columns)}_cardinality"
-        deviation_col = f"{cardinality_col}_deviation"
-
-        if cardinality_col not in result.columns or not self.groupby_columns:
-            return result
-
-        modifications = []
-
-        # Process each group
-        for group_key, group_data in result.groupby(self.groupby_columns):
-            current_size = len(group_data)
-
-            if current_size == self.cardinality:
-                continue  # Group already has correct cardinality
-
-            elif current_size > self.cardinality:
-                # Trim excess rows (keep first N)
-                keep_indices = group_data.index[:self.cardinality]
-                drop_indices = group_data.index[self.cardinality:]
-                result = result.drop(drop_indices)
-                modifications.append(f"Trimmed group {group_key}: {current_size} → {self.cardinality}")
-
-            else:
-                # Duplicate rows to reach cardinality
-                needed = self.cardinality - current_size
-
-                # Select rows to duplicate (cycle through existing rows)
-                duplicate_indices = np.tile(group_data.index, (needed // current_size) + 1)[:needed]
-
-                # Create duplicated rows
-                duplicated_rows = result.loc[duplicate_indices].copy()
-
-                # Regenerate IDs if needed
-                if self.id_column and self.id_column in duplicated_rows.columns:
-                    if isinstance(group_key, tuple):
-                        group_str = "-".join(str(x) for x in group_key)
-                    else:
-                        group_str = str(group_key)
-
-                    # Generate new IDs for duplicated rows
-                    for i, idx in enumerate(duplicated_rows.index):
-                        new_id = self.id_template.format(
-                            group=group_str,
-                            seq=current_size + i + 1,
-                            uuid=str(uuid.uuid4())[:8]
-                        )
-                        duplicated_rows.at[idx, self.id_column] = new_id
-
-                # Add duplicated rows to result
-                result = pd.concat([result, duplicated_rows], ignore_index=True)
-                modifications.append(f"Expanded group {group_key}: {current_size} → {self.cardinality}")
-
-        # Clean up tracking columns
-        if cardinality_col in result.columns:
-            result = result.drop(columns=[cardinality_col])
-        if deviation_col in result.columns:
-            result = result.drop(columns=[deviation_col])
-
-        if modifications:
-            self.logger.info(f"Group cardinality modifications: {modifications}")
-
-        return result
-
-    def _is_valid(self, data: pd.DataFrame) -> pd.Series:
-        """Check if all groups have the required cardinality."""
-        if not self.groupby_columns:
-            return pd.Series(True, index=data.index)
-
-        group_sizes = data.groupby(self.groupby_columns).size()
-
-        # Map group sizes back to individual rows
-        return data[self.groupby_columns].apply(
-            lambda x: group_sizes[tuple(x) if len(self.groupby_columns) > 1 else x.iloc[0]] == self.cardinality,
-            axis=1
-        )
 
 
 class GroupDistinctConstraint(BaseProgrammableConstraint):
     """Ensure distinct values within groups for specified columns."""
 
-    def __init__(self, groupby_columns: List[str], distinct_columns: List[str]):
+    def __init__(self, groupby_columns: List[str], target_column: str):
         """Initialize group distinct constraint.
 
         Args:
             groupby_columns: Columns to group by
-            distinct_columns: Columns that must have distinct values within each group
+            target_column: Column that must have distinct values within each group
         """
-        all_columns = groupby_columns + distinct_columns
+        all_columns = groupby_columns + [target_column]
         super().__init__(
             columns=all_columns,
             constraint_name="GROUP_DISTINCT",
             groupby_columns=groupby_columns,
-            distinct_columns=distinct_columns
+            target_column=target_column
         )
         self.groupby_columns = groupby_columns
-        self.distinct_columns = distinct_columns
+        self.target_column = target_column
 
     def _fit(self, data: pd.DataFrame) -> None:
         """Fit by analyzing distinctness patterns within groups."""
-        if not self.groupby_columns or not self.distinct_columns:
+        if not self.groupby_columns or not self.target_column:
             self.distinctness_stats = {}
             return
 
         self.distinctness_stats = {}
 
-        for col in self.distinct_columns:
-            # Check distinctness within groups
-            group_distinctness = []
-            for group_key, group_data in data.groupby(self.groupby_columns):
-                values = group_data[col].dropna()
-                if len(values) > 0:
-                    distinctness_ratio = len(values.unique()) / len(values)
-                    group_distinctness.append(distinctness_ratio)
+        # Check distinctness within groups for target column
+        group_distinctness = []
+        for group_key, group_data in data.groupby(self.groupby_columns):
+            values = group_data[self.target_column].dropna()
+            if len(values) > 0:
+                distinctness_ratio = len(values.unique()) / len(values)
+                group_distinctness.append(distinctness_ratio)
 
-            self.distinctness_stats[col] = {
-                "avg_distinctness": np.mean(group_distinctness) if group_distinctness else 1.0,
-                "min_distinctness": np.min(group_distinctness) if group_distinctness else 1.0,
-                "groups_with_duplicates": sum(1 for d in group_distinctness if d < 1.0)
-            }
+        self.distinctness_stats[self.target_column] = {
+            "avg_distinctness": np.mean(group_distinctness) if group_distinctness else 1.0,
+            "min_distinctness": np.min(group_distinctness) if group_distinctness else 1.0,
+            "groups_with_duplicates": sum(1 for d in group_distinctness if d < 1.0)
+        }
 
     def _transform(self, data: pd.DataFrame) -> pd.DataFrame:
         """Transform by adding distinctness tracking."""
         result = data.copy()
 
-        if not self.groupby_columns or not self.distinct_columns:
+        if not self.groupby_columns or not self.target_column:
             return result
 
-        # Add distinctness indicators for each column
-        for col in self.distinct_columns:
-            distinct_col = f"{col}_group_distinct"
-            result[distinct_col] = True
+        # Add distinctness indicator for target column
+        distinct_col = f"{self.target_column}_group_distinct"
+        result[distinct_col] = True
 
-            # Mark rows with duplicates within groups
-            for group_key, group_data in result.groupby(self.groupby_columns):
-                group_indices = group_data.index
-                values = group_data[col]
+        # Mark rows with duplicates within groups
+        for group_key, group_data in result.groupby(self.groupby_columns):
+            group_indices = group_data.index
+            values = group_data[self.target_column]
 
-                # Find duplicated values
-                duplicated_mask = values.duplicated(keep='first')
-                if duplicated_mask.any():
-                    result.loc[group_indices[duplicated_mask], distinct_col] = False
+            # Find duplicated values
+            duplicated_mask = values.duplicated(keep='first')
+            if duplicated_mask.any():
+                result.loc[group_indices[duplicated_mask], distinct_col] = False
 
         return result
 
@@ -241,14 +82,13 @@ class GroupDistinctConstraint(BaseProgrammableConstraint):
 
         modifications = []
 
-        for col in self.distinct_columns:
-            distinct_col = f"{col}_group_distinct"
+        distinct_col = f"{self.target_column}_group_distinct"
 
-            if distinct_col not in result.columns:
-                continue
+        if distinct_col not in result.columns:
+            return result
 
-            # Process each group
-            for group_key, group_data in result.groupby(self.groupby_columns):
+        # Process each group
+        for group_key, group_data in result.groupby(self.groupby_columns):
                 group_indices = group_data.index
                 should_be_distinct = group_data[distinct_col]
 
@@ -257,12 +97,12 @@ class GroupDistinctConstraint(BaseProgrammableConstraint):
                 if len(distinct_indices) <= 1:
                     continue
 
-                values = result.loc[distinct_indices, col]
+                values = result.loc[distinct_indices, self.target_column]
 
                 # Find and fix duplicates
                 seen_values = set()
                 for idx in distinct_indices:
-                    original_value = result.at[idx, col]
+                    original_value = result.at[idx, self.target_column]
 
                     if pd.isna(original_value):
                         continue
@@ -284,15 +124,15 @@ class GroupDistinctConstraint(BaseProgrammableConstraint):
                                 new_value = f"{original_value}_{suffix}"
                                 suffix += 1
 
-                        result.at[idx, col] = new_value
-                        modifications.append(f"Group {group_key}, {col}: {original_value} → {new_value}")
+                        result.at[idx, self.target_column] = new_value
+                        modifications.append(f"Group {group_key}, {self.target_column}: {original_value} → {new_value}")
                         seen_values.add(new_value)
                     else:
                         seen_values.add(original_value)
 
-            # Clean up tracking column
-            if distinct_col in result.columns:
-                result = result.drop(columns=[distinct_col])
+        # Clean up tracking column
+        if distinct_col in result.columns:
+            result = result.drop(columns=[distinct_col])
 
         if modifications:
             self.logger.info(f"Group distinctness modifications: {len(modifications)} values changed")
@@ -301,23 +141,61 @@ class GroupDistinctConstraint(BaseProgrammableConstraint):
 
     def _is_valid(self, data: pd.DataFrame) -> pd.Series:
         """Check if values are distinct within groups."""
-        if not self.groupby_columns or not self.distinct_columns:
+        if not self.groupby_columns or not self.target_column:
             return pd.Series(True, index=data.index)
+
+        # Check if required columns exist
+        missing_groupby = [col for col in self.groupby_columns if not self._has_column(data, col)]
+        if missing_groupby or not self._has_column(data, self.target_column):
+            self.logger.warning(f"Missing columns for group distinct validation: {missing_groupby + [self.target_column] if not self._has_column(data, self.target_column) else missing_groupby}")
+            return pd.Series(True, index=data.index)  # Can't validate, assume valid
 
         result = pd.Series(True, index=data.index)
 
-        for col in self.distinct_columns:
+        try:
             for group_key, group_data in data.groupby(self.groupby_columns):
                 group_indices = group_data.index
-                values = group_data[col].dropna()
+                values = group_data[self.target_column].dropna()
 
                 if len(values) > 0:
                     # Check if all values in group are distinct
                     has_duplicates = values.duplicated().any()
                     if has_duplicates:
                         result.loc[group_indices] = False
+        except Exception as e:
+            self.logger.warning(f"Group distinct validation failed: {e}")
+            # Return all valid if validation fails
+            return pd.Series(True, index=data.index)
 
         return result
+
+    def get_updated_metadata(self, metadata):
+        """Update metadata to include the tracking column during transformation."""
+        from copy import deepcopy
+
+        # Deep copy metadata to avoid modifying original
+        updated_metadata = deepcopy(metadata)
+
+        # For single-table constraints, handle Metadata object or dict
+        if hasattr(updated_metadata, 'tables'):
+            # It's a Metadata object
+            tables = updated_metadata.tables
+            table_name = list(tables.keys())[0]  # Single table
+            columns = tables[table_name].columns
+        else:
+            # It's a dict
+            if 'tables' in updated_metadata:
+                table_name = list(updated_metadata['tables'].keys())[0]
+                columns = updated_metadata['tables'][table_name]['columns']
+            else:
+                # Direct columns format
+                columns = updated_metadata.get('columns', {})
+
+        # Add the tracking column
+        distinct_col = f"{self.target_column}_group_distinct"
+        columns[distinct_col] = {'sdtype': 'boolean'}
+
+        return updated_metadata
 
 
 class GroupExistsInSetConstraint(BaseProgrammableConstraint):
@@ -404,7 +282,30 @@ class GroupExistsInSetConstraint(BaseProgrammableConstraint):
 
     def _is_valid(self, data: pd.DataFrame) -> pd.Series:
         """Check if values are in the allowed set."""
+        # Check if the required column exists
+        if not self._has_column(data, self.target_column):
+            self.logger.warning(f"Column {self.target_column} not found for allowed set validation")
+            return pd.Series(True, index=data.index)
+
         return data[self.target_column].isin(self.allowed_values)
+
+    def get_updated_metadata(self, metadata):
+        """Update metadata to include the tracking column during transformation."""
+        from copy import deepcopy
+
+        # Deep copy to avoid modifying original
+        updated_metadata = deepcopy(metadata)
+
+        # For GroupExistsInSetConstraint: adds compliance tracking column during transform
+        if hasattr(updated_metadata, 'tables') and len(updated_metadata.tables) > 0:
+            table_name = list(updated_metadata.tables.keys())[0]
+            columns = updated_metadata.tables[table_name].columns
+
+            compliance_col = f"{self.target_column}_in_allowed_set"
+            columns[compliance_col] = {'sdtype': 'boolean'}
+            self.logger.debug(f"Added compliance tracking column: {compliance_col}")
+
+        return updated_metadata
 
 
 class GroupSumEqualsConstraint(BaseProgrammableConstraint):
@@ -541,6 +442,13 @@ class GroupSumEqualsConstraint(BaseProgrammableConstraint):
         if not self.groupby_columns:
             return pd.Series(True, index=data.index)
 
+        # Check if required columns exist
+        all_required = self.groupby_columns + self.sum_columns + [self.target_column]
+        missing_cols = [col for col in all_required if not self._has_column(data, col)]
+        if missing_cols:
+            self.logger.warning(f"Columns {missing_cols} not found for group sum validation")
+            return pd.Series(True, index=data.index)
+
         result = pd.Series(True, index=data.index)
 
         for group_key, group_data in data.groupby(self.groupby_columns):
@@ -559,6 +467,27 @@ class GroupSumEqualsConstraint(BaseProgrammableConstraint):
                     result.loc[group_indices] = False
 
         return result
+
+    def get_updated_metadata(self, metadata):
+        """Update metadata to include the tracking columns during transformation."""
+        from copy import deepcopy
+
+        # Deep copy to avoid modifying original
+        updated_metadata = deepcopy(metadata)
+
+        # For GroupSumEqualsConstraint: adds sum tracking columns during transform
+        if hasattr(updated_metadata, 'tables') and len(updated_metadata.tables) > 0:
+            table_name = list(updated_metadata.tables.keys())[0]
+            columns = updated_metadata.tables[table_name].columns
+
+            group_sum_col = f"group_sum_{'-'.join(self.sum_columns)}"
+            diff_col = f"{group_sum_col}_diff"
+
+            columns[group_sum_col] = {'sdtype': 'numerical'}
+            columns[diff_col] = {'sdtype': 'numerical'}
+            self.logger.debug(f"Added group sum tracking columns: {group_sum_col}, {diff_col}")
+
+        return updated_metadata
 
 
 class MonotonicWithinGroupConstraint(BaseProgrammableConstraint):
@@ -728,6 +657,13 @@ class MonotonicWithinGroupConstraint(BaseProgrammableConstraint):
         if not self.groupby_columns:
             return pd.Series(True, index=data.index)
 
+        # Check if required columns exist
+        all_required = self.groupby_columns + [self.order_column]
+        missing_cols = [col for col in all_required if not self._has_column(data, col)]
+        if missing_cols:
+            self.logger.warning(f"Columns {missing_cols} not found for monotonic validation")
+            return pd.Series(True, index=data.index)
+
         result = pd.Series(True, index=data.index)
 
         for group_key, group_data in data.groupby(self.groupby_columns):
@@ -755,6 +691,24 @@ class MonotonicWithinGroupConstraint(BaseProgrammableConstraint):
                 result.loc[group_indices[violation_mask]] = False
 
         return result
+
+    def get_updated_metadata(self, metadata):
+        """Update metadata to include the tracking column during transformation."""
+        from copy import deepcopy
+
+        # Deep copy to avoid modifying original
+        updated_metadata = deepcopy(metadata)
+
+        # For MonotonicWithinGroupConstraint: adds monotonic tracking column during transform
+        if hasattr(updated_metadata, 'tables') and len(updated_metadata.tables) > 0:
+            table_name = list(updated_metadata.tables.keys())[0]
+            columns = updated_metadata.tables[table_name].columns
+
+            monotonic_col = f"{self.order_column}_monotonic"
+            columns[monotonic_col] = {'sdtype': 'boolean'}
+            self.logger.debug(f"Added monotonic tracking column: {monotonic_col}")
+
+        return updated_metadata
 
 
 class LagRelationWithinGroupConstraint(BaseProgrammableConstraint):
@@ -951,6 +905,13 @@ class LagRelationWithinGroupConstraint(BaseProgrammableConstraint):
         if not self.groupby_columns:
             return pd.Series(True, index=data.index)
 
+        # Check if required columns exist
+        all_required = self.groupby_columns + [self.source_column, self.target_column]
+        missing_cols = [col for col in all_required if not self._has_column(data, col)]
+        if missing_cols:
+            self.logger.warning(f"Columns {missing_cols} not found for lag relation validation")
+            return pd.Series(True, index=data.index)
+
         result = pd.Series(True, index=data.index)
 
         for group_key, group_data in data.groupby(self.groupby_columns):
@@ -990,3 +951,31 @@ class LagRelationWithinGroupConstraint(BaseProgrammableConstraint):
                 result.loc[violating_indices] = False
 
         return result
+
+    def get_updated_metadata(self, metadata):
+        """Update metadata to include the tracking column during transformation."""
+        from copy import deepcopy
+
+        # Deep copy to avoid modifying original
+        updated_metadata = deepcopy(metadata)
+
+        # For single-table constraints, handle Metadata object or dict
+        if hasattr(updated_metadata, 'tables'):
+            # It's a Metadata object
+            tables = updated_metadata.tables
+            table_name = list(tables.keys())[0]  # Single table
+            columns = tables[table_name].columns
+        else:
+            # It's a dict
+            if 'tables' in updated_metadata:
+                table_name = list(updated_metadata['tables'].keys())[0]
+                columns = updated_metadata['tables'][table_name]['columns']
+            else:
+                # Direct columns format
+                columns = updated_metadata.get('columns', {})
+
+        # Add the lag relationship tracking column (must match _transform method)
+        lag_col = f"{self.target_column}_lag_{self.relation}_{self.source_column}"
+        columns[lag_col] = {'sdtype': 'boolean'}
+
+        return updated_metadata

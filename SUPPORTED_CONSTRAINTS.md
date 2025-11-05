@@ -1,17 +1,17 @@
-# Complete Constraint Reference - 37 Supported Types
+# Complete Constraint Reference - 38 Supported Types
 
 Comprehensive list of all constraints currently implemented in the SDV Pipeline with real banking examples.
 
 ## 📊 **Implementation Status Summary**
 
-- **✅ Fully Implemented**: 37 constraint types
+- **✅ Fully Implemented**: 38 constraint types
 - **🔧 Post-Processing**: 19 constraints with custom enforcement
 - **⚙️ Programmable**: 14 constraints with advanced logic
 - **🎯 SDV Built-in**: 6 constraints with native SDV support
 - **🔗 Aliases**: 2 constraint shortcuts
 - **🆕 Phase 1**: 10 new constraints added in December implementation
 - **🚀 Phase 3**: 4 advanced constraints added in latest release
-- **📦 Registry v1.4.0**: Cleaned registry with 37 verified constraints
+- **📦 Registry v1.5.0**: Cleaned registry with 38 verified constraints
 
 ---
 
@@ -156,7 +156,7 @@ Comprehensive list of all constraints currently implemented in the SDV Pipeline 
 {
   "name": "VALUE_IN_SET",
   "params": {
-    "target_column": "currency_code",
+    "column": "currency_code",
     "value_set": ["USD", "EUR", "GBP", "JPY", "CAD"]
   }
 }
@@ -218,9 +218,9 @@ Comprehensive list of all constraints currently implemented in the SDV Pipeline 
 {
   "name": "PRECISION_STEP",
   "params": {
-    "target_column": "balance",
-    "decimal_places": 2,
-    "step_size": 0.01
+    "column": "balance",
+    "decimals": 2,
+    "step": 0.01
   }
 }
 ```
@@ -253,8 +253,8 @@ Comprehensive list of all constraints currently implemented in the SDV Pipeline 
 {
   "name": "TIME_GAP_RANGE",
   "params": {
-    "start_date": "account_opened",
-    "end_date": "account_closed",
+    "date_column": "account_opened",
+    "groupby_columns": ["customer_id"],
     "min_gap_days": 30,
     "max_gap_days": 1095
   }
@@ -737,4 +737,4 @@ The latest Phase 3 implementation added **4 advanced constraint types** for fina
 3. Advanced testing and validation frameworks
 4. Multi-table constraint exploration (Phase 4)
 
-The SDV Pipeline now supports **37 comprehensive constraint types** covering all major banking data integrity requirements with full LLM integration and robust enforcement capabilities.
+The SDV Pipeline now supports **38 comprehensive constraint types** covering all major banking data integrity requirements with full LLM integration and robust enforcement capabilities.

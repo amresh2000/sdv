@@ -394,9 +394,9 @@ class ConstraintCompiler:
             return {
                 "constraint_class": "Inequality",
                 "constraint_parameters": {
-                    "low_column_name": constraint.params["low"],
-                    "high_column_name": constraint.params["high"],
-                    "strict_boundaries": constraint.params.get("strict", False)
+                    "low_column_name": constraint.params["low_column_name"],
+                    "high_column_name": constraint.params["high_column_name"],
+                    "strict_boundaries": constraint.params.get("strict_boundaries", False)
                 }
             }
 
@@ -404,34 +404,21 @@ class ConstraintCompiler:
             return {
                 "constraint_class": "ScalarRange",
                 "constraint_parameters": {
-                    "column_name": constraint.params["column"],
-                    "low_value": constraint.params["min"],
-                    "high_value": constraint.params["max"],
-                    "strict_boundaries": False
+                    "low_column_name": constraint.params["low_column_name"],
+                    "middle_column_name": constraint.params["middle_column_name"],
+                    "high_column_name": constraint.params["high_column_name"],
+                    "strict_boundaries": constraint.params.get("strict_boundaries", True)
                 }
             }
 
-        elif constraint.name == "UNIQUE":
-            return {
-                "constraint_class": "Unique",
-                "constraint_parameters": {
-                    "column_names": [constraint.params["column"]]
-                }
-            }
-
-        elif constraint.name == "UNIQUE_COMBINATIONS":
-            return {
-                "constraint_class": "FixedCombinations",
-                "constraint_parameters": {
-                    "column_names": constraint.params["columns"]
-                }
-            }
+        # UNIQUE and UNIQUE_COMBINATIONS are now programmable constraints only
+        # They should not be mapped to SDV built-in constraints anymore
 
         elif constraint.name == "FIXED_COMBINATIONS":
             return {
                 "constraint_class": "FixedCombinations",
                 "constraint_parameters": {
-                    "column_names": constraint.params["columns"]
+                    "column_names": constraint.params["column_names"]
                 }
             }
 
@@ -439,8 +426,8 @@ class ConstraintCompiler:
             return {
                 "constraint_class": "FixedIncrements",
                 "constraint_parameters": {
-                    "column_name": constraint.params["column"],
-                    "increment_value": constraint.params["increment"]
+                    "column_name": constraint.params["column_name"],
+                    "increment_value": constraint.params["increment_value"]
                 }
             }
 
@@ -449,7 +436,7 @@ class ConstraintCompiler:
             return {
                 "constraint_class": "OneHotEncoding",
                 "constraint_parameters": {
-                    "column_names": constraint.params["columns"]
+                    "column_names": constraint.params["column_names"]
                 }
             }
 

@@ -1,0 +1,10 @@
+Basic Customer Transaction Rules
+
+1. Each customer ID must be unique and follow format CUST#### (CUST followed by 4 digits)
+2. All transaction IDs must be unique and follow format TXN##### (TXN followed by 5 digits)
+3. Transaction amounts must be between 10.00 and 5000.00
+4. Account types must be one of: CHECKING, SAVINGS, CREDIT, INVESTMENT
+5. Transaction types must be one of: DEPOSIT, WITHDRAWAL, TRANSFER, PAYMENT
+6. Account statuses must be one of: ACTIVE, INACTIVE, SUSPENDED
+7. Each customer must have at least 1 transaction
+8. Withdrawal amounts cannot exceed 1000.00 for SAVINGS accounts

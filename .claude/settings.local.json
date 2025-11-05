@@ -1,24 +1,20 @@
 {
   "permissions": {
     "allow": [
-      "Bash(git --version)",
-      "Bash(node:*)",
-      "Bash(npm --version)",
-      "mcp__sequential-thinking__sequentialthinking",
-      "Bash(python3:*)",
-      "Bash(source:*)",
-      "Bash(pip install:*)",
-      "Bash(sdv-pipeline check:*)",
-      "Bash(sdv-pipeline profile:*)",
-      "Bash(sdv-pipeline:*)",
+      "Bash(cat:*)",
+      "Bash(tee:*)",
+      "Bash(export PYTHONPATH=src)",
+      "Bash(python test:*)",
       "Bash(python:*)",
-      "Bash(tree:*)",
+      "mcp__sequential-thinking__sequentialthinking",
       "Bash(find:*)",
-      "Bash(rm:*)",
-      "Bash(comm:*)",
-      "Read(//tmp/**)",
-      "Bash(grep:*)",
-      "Bash(awk:*)"
+      "Bash(xargs cat:*)",
+      "Bash(xargs ls:*)",
+      "WebFetch(domain:docs.sdv.dev)",
+      "Bash(python3:*)",
+      "Bash(echo $VIRTUAL_ENV)",
+      "Bash(mv:*)",
+      "Bash(rm:*)"
     ],
     "deny": [],
     "ask": []

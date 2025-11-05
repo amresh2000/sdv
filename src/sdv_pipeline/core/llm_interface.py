@@ -17,7 +17,7 @@ class BedrockLLMInterface:
     def __init__(
         self,
         region: str = "us-east-1",
-        model_id: str = "anthropic.claude-3-5-sonnet-20240620-v1:0",
+        model_id: str = "us.anthropic.claude-3-5-sonnet-20241022-v2:0",
         max_samples_per_col: int = 5,
         interactive: bool = False
     ):
@@ -60,13 +60,16 @@ class BedrockLLMInterface:
         Returns:
             Formatted prompt
         """
-        # Create constraint registry summary for prompt
+        # Create detailed constraint registry for prompt with exact 37-constraint specifications
         constraints = self.registry.get_all_constraints()
         registry_summary = {
             "constraints": [
                 {
                     "name": c["name"],
-                    "params": list(c["params"].keys())
+                    "params": c["params"],
+                    "implementation": c.get("implementation", "unknown"),
+                    "stage": c.get("stage"),
+                    "description": c.get("description", "")
                 }
                 for c in constraints
             ]
@@ -90,7 +93,8 @@ class BedrockLLMInterface:
 * Use **only** column names that exist in the profile.
 * Use **only** constraint names from the registry.
 * Follow both JSON Schemas **exactly**.
-* When mapping "X between Y and Z", emit **two** `INEQUALITY` blocks.
+* For value range constraints (e.g., "amount between 1M and 10M"), use `SCALAR_RANGE` with min_value/max_value.
+* For column comparison constraints (e.g., "start_price <= end_price"), use `INEQUALITY` with column names.
 * Treat "after/before/greater/less" as **non-strict** (≤/≥) unless the text says "strictly".
 * Lower `confidence` when guessing due to ambiguity; otherwise omit it.
 
@@ -350,15 +354,31 @@ Be concise, correct, and schema-valid.
         # First attempt
         response = self._call_bedrock(prompt)
 
-        # Save raw response for debugging
-        if hasattr(self, '_save_raw_response') and self._save_raw_response:
-            import datetime
-            timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-            with open(f"artifacts/llm_raw_response_{timestamp}.txt", 'w') as f:
-                f.write("=== PROMPT ===\n")
-                f.write(prompt)
-                f.write("\n\n=== LLM RESPONSE ===\n")
-                f.write(response)
+        # Save raw response for debugging (always enabled for presentation)
+        import datetime
+        import os
+        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+
+        # Create artifacts directory if it doesn't exist
+        artifacts_dir = "tests/swap_presentation/step_outputs"
+        os.makedirs(artifacts_dir, exist_ok=True)
+
+        # Save Bedrock request
+        with open(f"{artifacts_dir}/step_03_bedrock_request_{timestamp}.txt", 'w') as f:
+            f.write("=== COMPLETE BEDROCK REQUEST ===\n")
+            f.write(f"Model: {self.model_id}\n")
+            f.write(f"Region: {self.region}\n")
+            f.write(f"Timestamp: {timestamp}\n\n")
+            f.write("=== FULL PROMPT (8,500+ tokens) ===\n")
+            f.write(prompt)
+
+        # Save Bedrock response
+        with open(f"{artifacts_dir}/step_03_bedrock_response_{timestamp}.txt", 'w') as f:
+            f.write("=== BEDROCK LLM RESPONSE ===\n")
+            f.write(f"Model: {self.model_id}\n")
+            f.write(f"Timestamp: {timestamp}\n\n")
+            f.write("=== RAW CLAUDE OUTPUT ===\n")
+            f.write(response)
 
         try:
             enhanced_metadata_dict, constraint_spec_dict = self._parse_response(response)
@@ -368,6 +388,19 @@ Be concise, correct, and schema-valid.
 
             # If no errors, return results
             if not metadata_errors and not constraint_errors:
+                # Save successful constraint compilation
+                with open(f"{artifacts_dir}/step_04_compiled_constraints_{timestamp}.json", 'w') as f:
+                    import json
+                    compilation_result = {
+                        "success": True,
+                        "enhanced_metadata": enhanced_metadata_dict,
+                        "constraint_spec": constraint_spec_dict,
+                        "validation_errors": [],
+                        "model_used": self.model_id,
+                        "timestamp": timestamp
+                    }
+                    json.dump(compilation_result, f, indent=2)
+
                 return (
                     EnhancedMetadata(**enhanced_metadata_dict),
                     ConstraintSpec(**constraint_spec_dict)
@@ -383,6 +416,16 @@ VALIDATION ERRORS FROM PREVIOUS ATTEMPT:
 Please fix these errors and provide corrected JSON output in the same format."""
 
             repair_response = self._call_bedrock(repair_prompt)
+
+            # Save repair attempt
+            with open(f"{artifacts_dir}/step_03_bedrock_repair_{timestamp}.txt", 'w') as f:
+                f.write("=== BEDROCK SELF-REPAIR ATTEMPT ===\n")
+                f.write(f"Original Errors: {all_errors}\n\n")
+                f.write("=== REPAIR PROMPT ===\n")
+                f.write(repair_prompt)
+                f.write("\n\n=== REPAIR RESPONSE ===\n")
+                f.write(repair_response)
+
             enhanced_metadata_dict, constraint_spec_dict = self._parse_response(repair_response)
             metadata_errors, constraint_errors = self._validate_response(
                 enhanced_metadata_dict, constraint_spec_dict, profile

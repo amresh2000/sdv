@@ -22,7 +22,7 @@ class ConstraintRegistry:
         if registry_path is None:
             # Default to bundled registry
             base_dir = Path(__file__).parent.parent.parent.parent
-            registry_path = base_dir / "registry" / "constraints.v1.4.0.json"
+            registry_path = base_dir / "registry" / "constraints.v1.5.0.json"
 
         if schema_path is None:
             # Default to bundled schema

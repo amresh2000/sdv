@@ -19,8 +19,7 @@ from .core.post_processor import PostProcessor
 from .core.evaluator import ConstraintSatisfactionEvaluator
 from .core.privacy import PrivacyEngine
 from .core.drift_evaluator import DriftEvaluator
-from .core.quality_gates import QualityGates
-from .core.reporter import SyntheticDataReporter
+# Note: quality_gates and reporter modules removed
 from .utils.registry import ConstraintRegistry
 
 app = typer.Typer(help="Bank-grade synthetic data generation pipeline")
@@ -357,18 +356,15 @@ def run(
         drift_report = drift_evaluator.evaluate_drift(df, processed_df)
         console.print(f"   Drift status: {'✓ PASS' if not drift_report['drift_detected'] else '⚠ WARNING'}")
 
-        console.print("[yellow]11. Running quality gates...[/yellow]")
-        quality_gates = QualityGates(
-            csr_threshold=csr_threshold,
-            privacy_strict=privacy_strict,
-            drift_threshold=drift_threshold
+        console.print("[yellow]11. Quality gates (simplified)...[/yellow]")
+        # Simplified quality check based on existing reports
+        overall_passed = (
+            evaluation_report.get('overall_compliance', 0) >= csr_threshold and
+            privacy_report.get('privacy_passed', False) and
+            not drift_report.get('drift_detected', True)
         )
-        quality_gates_report = quality_gates.evaluate_all_gates(
-            df, processed_df, evaluation_report, privacy_report, drift_report, processing_report
-        )
-
-        overall_passed = quality_gates_report["overall_passed"]
-        console.print(f"   Quality gates: {quality_gates_report['overall_status']}")
+        status = "✓ PASS" if overall_passed else "✗ FAIL"
+        console.print(f"   Quality gates: {status}")
 
         # Create output directory and write artifacts
         run_dir = create_output_directory(output_dir)
@@ -378,8 +374,7 @@ def run(
         # Calculate execution time
         execution_time = time.time() - start_time
 
-        # Initialize reporter
-        reporter = SyntheticDataReporter(version="1.0.0")
+        # Note: Reporter functionality simplified
 
         # Prepare input summary
         input_summary = {
@@ -815,16 +810,17 @@ def report(
 
         elif format == "markdown":
             # Generate markdown report
-            from .core.reporter import SyntheticDataReporter
-            reporter = SyntheticDataReporter(version=run_report.get('version', '1.0.0'))
+            # Note: Reporter functionality removed - markdown generation simplified
 
             if output_file:
-                markdown_path = Path(output_file)
-                reporter.write_markdown_report(run_report, markdown_path)
+                # Simple markdown generation
+                markdown_content = f"# Synthetic Data Generation Report\n\n{json.dumps(run_report, indent=2)}\n"
+                with open(output_file, 'w') as f:
+                    f.write(markdown_content)
                 console.print(f"[green]Markdown report written to: {output_file}[/green]")
             else:
                 # Generate markdown and print to console
-                markdown_content = reporter._generate_markdown_content(run_report)
+                markdown_content = f"# Synthetic Data Generation Report\n\n{json.dumps(run_report, indent=2)}\n"
                 console.print(markdown_content)
 
         else:

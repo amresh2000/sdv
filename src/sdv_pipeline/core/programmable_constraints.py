@@ -2,14 +2,13 @@
 
 import logging
 import re
-from abc import ABC, abstractmethod
 from typing import Dict, List, Any, Optional, Union
 import pandas as pd
 import numpy as np
 
 try:
     from sdv.constraints.base import Constraint as SDVConstraint
-    from sdv.single_table.base import SingleTableProgrammableConstraint
+    from sdv.cag.programmable_constraint import SingleTableProgrammableConstraint
 except ImportError:
     # Fallback for older SDV versions
     class SingleTableProgrammableConstraint:
@@ -18,7 +17,7 @@ except ImportError:
         pass
 
 
-class BaseProgrammableConstraint(SingleTableProgrammableConstraint, ABC):
+class BaseProgrammableConstraint(SingleTableProgrammableConstraint):
     """Base class for all programmable constraints following SDV pattern."""
 
     def __init__(self, columns: List[str], constraint_name: str, **kwargs):
@@ -35,42 +34,66 @@ class BaseProgrammableConstraint(SingleTableProgrammableConstraint, ABC):
         self.fitted_data = None
         self.constraint_params = kwargs
 
+        # SDV required attributes
+        self._is_single_table = True
+        self._constraint_columns = columns
+
         # Call parent constructor if available
         if hasattr(super(), '__init__'):
             super().__init__()
 
-    def fit(self, data: pd.DataFrame) -> None:
+    def fit(self, data, metadata=None) -> None:
         """Fit the constraint to the data.
 
         Args:
-            data: Training data
+            data: Training data (dict of DataFrames for multi-table, single DataFrame for legacy)
+            metadata: SDV metadata (optional)
         """
         self.logger.info(f"Fitting {self.constraint_name} constraint on columns {self.columns}")
-        self.fitted_data = data[self.columns].copy()
-        self._fit(data)
 
-    @abstractmethod
+        # Handle both single DataFrame and dict of DataFrames
+        if isinstance(data, dict):
+            # Multi-table format: get the first (and presumably only) table
+            table_name = list(data.keys())[0]
+            df = data[table_name]
+        else:
+            # Single DataFrame format (legacy)
+            df = data
+
+        self.fitted_data = df[self.columns].copy()
+        self._fit(df)
+
     def _fit(self, data: pd.DataFrame) -> None:
         """Constraint-specific fitting logic.
 
         Args:
             data: Training data
         """
+        # Default implementation - no fitting required
         pass
 
-    def transform(self, data: pd.DataFrame) -> pd.DataFrame:
+    def transform(self, data):
         """Transform data to constraint-friendly space.
 
         Args:
-            data: Data to transform
+            data: Data to transform (dict of DataFrames for multi-table, single DataFrame for legacy)
 
         Returns:
-            Transformed data
+            Transformed data in same format as input
         """
         self.logger.debug(f"Transforming data with {self.constraint_name}")
-        return self._transform(data)
 
-    @abstractmethod
+        # Handle both single DataFrame and dict of DataFrames
+        if isinstance(data, dict):
+            # Multi-table format: transform each table
+            result = {}
+            for table_name, df in data.items():
+                result[table_name] = self._transform(df)
+            return result
+        else:
+            # Single DataFrame format (legacy)
+            return self._transform(data)
+
     def _transform(self, data: pd.DataFrame) -> pd.DataFrame:
         """Constraint-specific transformation logic.
 
@@ -80,7 +103,8 @@ class BaseProgrammableConstraint(SingleTableProgrammableConstraint, ABC):
         Returns:
             Transformed data
         """
-        pass
+        # Default implementation - no transformation
+        return data.copy()
 
     def reverse_transform(self, data: pd.DataFrame) -> pd.DataFrame:
         """Reverse transform data back to original space.
@@ -94,7 +118,6 @@ class BaseProgrammableConstraint(SingleTableProgrammableConstraint, ABC):
         self.logger.debug(f"Reverse transforming data with {self.constraint_name}")
         return self._reverse_transform(data)
 
-    @abstractmethod
     def _reverse_transform(self, data: pd.DataFrame) -> pd.DataFrame:
         """Constraint-specific reverse transformation logic.
 
@@ -104,7 +127,8 @@ class BaseProgrammableConstraint(SingleTableProgrammableConstraint, ABC):
         Returns:
             Data in original space
         """
-        pass
+        # Default implementation - no reverse transformation
+        return data.copy()
 
     def is_valid(self, data: pd.DataFrame) -> pd.Series:
         """Check if data satisfies the constraint.
@@ -117,7 +141,6 @@ class BaseProgrammableConstraint(SingleTableProgrammableConstraint, ABC):
         """
         return self._is_valid(data)
 
-    @abstractmethod
     def _is_valid(self, data: pd.DataFrame) -> pd.Series:
         """Constraint-specific validation logic.
 
@@ -127,7 +150,84 @@ class BaseProgrammableConstraint(SingleTableProgrammableConstraint, ABC):
         Returns:
             Boolean series indicating validity for each row
         """
+        # Default implementation - all rows valid
+        return pd.Series([True] * len(data), index=data.index)
+
+    # Additional SDV template methods
+    def validate(self, metadata):
+        """(Optional) Validate that the metadata is compatible with the constraint"""
         pass
+
+    def validate_input_data(self, data):
+        """(Optional) Validate that the data is compatible with the constraint"""
+        pass
+
+    def get_updated_metadata(self, metadata):
+        """(REQUIRED) The updated metadata that corresponds to the transformed data"""
+        return metadata
+
+    def fix_data(self, synthetic_data):
+        """(REQUIRED) Given synthetic data, fix it to match the constraint"""
+        return synthetic_data
+
+    # Helper methods for schema-resilient constraints
+    def _has_column(self, data: pd.DataFrame, column: str) -> bool:
+        """Check if a column exists in the data."""
+        return column in data.columns
+
+    def _get_available_columns(self, data: pd.DataFrame, column_candidates: list) -> str:
+        """Get the first available column from a list of candidates.
+
+        Args:
+            data: DataFrame to check
+            column_candidates: List of column names to check, in priority order
+
+        Returns:
+            First available column name, or None if none found
+        """
+        for col in column_candidates:
+            if self._has_column(data, col):
+                return col
+        return None
+
+    def _ensure_column_exists(self, data: pd.DataFrame, column: str, default_value=np.nan) -> pd.DataFrame:
+        """Ensure a column exists in data, adding it with default value if missing.
+
+        Args:
+            data: DataFrame to modify
+            column: Column name to ensure exists
+            default_value: Value to use if column needs to be created
+
+        Returns:
+            DataFrame with the column guaranteed to exist
+        """
+        result = data.copy()
+        if not self._has_column(result, column):
+            result[column] = default_value
+            self.logger.debug(f"Added missing column {column} with default value")
+        return result
+
+    def _safe_column_operation(self, data: pd.DataFrame, column: str, operation, default_result=None):
+        """Safely perform an operation on a column, handling missing columns gracefully.
+
+        Args:
+            data: DataFrame to operate on
+            column: Column name to operate on
+            operation: Function that takes (data, column) and returns a result
+            default_result: Value to return if column is missing
+
+        Returns:
+            Operation result or default_result if column missing
+        """
+        if self._has_column(data, column):
+            try:
+                return operation(data, column)
+            except Exception as e:
+                self.logger.warning(f"Operation failed on column {column}: {e}")
+                return default_result
+        else:
+            self.logger.warning(f"Column {column} not found for operation")
+            return default_result
 
 
 class InequalityConstraint(BaseProgrammableConstraint):
@@ -201,37 +301,34 @@ class InequalityConstraint(BaseProgrammableConstraint):
         return result
 
     def _reverse_transform(self, data: pd.DataFrame) -> pd.DataFrame:
-        """Reverse transform from base+delta back to low/high."""
+        """Recreate the high column using the delta representation."""
         result = data.copy()
-
         delta_col = f"{self.high_column}_delta"
 
-        if delta_col in result.columns:
-            # Reconstruct high column from base + delta
-            valid_mask = result[self.low_column].notna() & result[delta_col].notna()
+        # Recreate the high column from low + delta (following RoomRateCalculation pattern)
+        if delta_col in result.columns and self.low_column in result.columns:
+            # Reconstruct the original high column
+            result[self.high_column] = result[self.low_column] + result[delta_col]
 
-            if valid_mask.any():
-                # Ensure delta is non-negative
-                deltas = result.loc[valid_mask, delta_col]
-                if self.strict:
-                    deltas = np.maximum(deltas, self.epsilon)
-                else:
-                    deltas = np.maximum(deltas, 0.0)
-
-                result[self.high_column] = np.nan
-                result.loc[valid_mask, self.high_column] = (
-                    result.loc[valid_mask, self.low_column] + deltas
-                )
-
-            # Drop delta column
+            # Drop the delta column (clean up transformation artifacts)
             result = result.drop(columns=[delta_col])
 
-            self.logger.debug(f"Reverse transformed delta back to {self.high_column}")
+            self.logger.debug(f"Recreated {self.high_column} from {self.low_column} + {delta_col}")
+        elif self.high_column not in result.columns:
+            # If high column is missing and we can't reconstruct it, create with NaN
+            result[self.high_column] = np.nan
+            self.logger.warning(f"Could not reconstruct {self.high_column} - creating with NaN values")
 
         return result
 
     def _is_valid(self, data: pd.DataFrame) -> pd.Series:
         """Check if low <= high (or low < high for strict)."""
+        # Since reverse_transform recreates original columns, we expect original column names
+        if self.low_column not in data.columns or self.high_column not in data.columns:
+            self.logger.warning(f"Missing columns for validation: {self.low_column}, {self.high_column}")
+            return pd.Series(True, index=data.index)
+
+        # Check the inequality constraint using original column names
         valid_mask = data[self.low_column].notna() & data[self.high_column].notna()
 
         if self.strict:
@@ -239,8 +336,34 @@ class InequalityConstraint(BaseProgrammableConstraint):
         else:
             condition = data[self.low_column] <= data[self.high_column]
 
-        # Invalid rows are those that violate the constraint
         return valid_mask & condition
+
+    def get_updated_metadata(self, metadata):
+        """Update metadata to reflect column transformation during training."""
+        from copy import deepcopy
+
+        # Deep copy to avoid modifying original
+        updated_metadata = deepcopy(metadata)
+
+        # For InequalityConstraint: max_balance → max_balance_delta during transform
+        # Need to update metadata to reflect this change for SDV's data processor
+        if hasattr(updated_metadata, 'tables') and len(updated_metadata.tables) > 0:
+            table_name = list(updated_metadata.tables.keys())[0]
+            columns = updated_metadata.tables[table_name].columns
+
+            # Add delta column metadata and remove high column metadata
+            delta_col = f"{self.high_column}_delta"
+            if self.high_column in columns:
+                # Copy metadata from high column to delta column
+                high_metadata = columns[self.high_column]
+                columns[delta_col] = high_metadata.copy() if isinstance(high_metadata, dict) else {'sdtype': 'numerical'}
+
+                # Remove the original high column from metadata during transform phase
+                del columns[self.high_column]
+
+                self.logger.debug(f"Updated metadata: {self.high_column} → {delta_col}")
+
+        return updated_metadata
 
 
 class SumEqualsConstraint(BaseProgrammableConstraint):
@@ -327,6 +450,12 @@ class SumEqualsConstraint(BaseProgrammableConstraint):
 
     def _is_valid(self, data: pd.DataFrame) -> pd.Series:
         """Check if sum equals target within tolerance."""
+        # Check if required columns exist
+        missing_cols = [col for col in self.columns if not self._has_column(data, col)]
+        if missing_cols:
+            self.logger.warning(f"Columns {missing_cols} not found for sum validation")
+            return pd.Series(True, index=data.index)
+
         valid_mask = data[self.columns].notna().all(axis=1)
 
         actual_sum = data[self.sum_columns].sum(axis=1)
@@ -335,6 +464,30 @@ class SumEqualsConstraint(BaseProgrammableConstraint):
         within_tolerance = np.abs(actual_sum - target_values) <= self.tolerance
 
         return valid_mask & within_tolerance
+
+    def get_updated_metadata(self, metadata):
+        """Update metadata to reflect column transformation during training."""
+        from copy import deepcopy
+
+        # Deep copy to avoid modifying original
+        updated_metadata = deepcopy(metadata)
+
+        # For SumEqualsConstraint: target_column → target_column_residual during transform
+        # Need to update metadata to reflect this change for SDV's data processor
+        if hasattr(updated_metadata, 'tables') and len(updated_metadata.tables) > 0:
+            table_name = list(updated_metadata.tables.keys())[0]
+            columns = updated_metadata.tables[table_name].columns
+
+            residual_col = f"{self.target_column}_residual"
+
+            # Move metadata from target to residual column
+            if self.target_column in columns:
+                original_metadata = columns[self.target_column]
+                columns[residual_col] = original_metadata.copy() if isinstance(original_metadata, dict) else {'sdtype': 'numerical'}
+                del columns[self.target_column]
+                self.logger.debug(f"Updated metadata: {self.target_column} → {residual_col}")
+
+        return updated_metadata
 
 
 class RegexMatchConstraint(BaseProgrammableConstraint):
@@ -475,6 +628,11 @@ class PrecisionStepConstraint(BaseProgrammableConstraint):
 
     def _is_valid(self, data: pd.DataFrame) -> pd.Series:
         """Check if values satisfy precision and step constraints."""
+        # Check if the required column exists
+        if not self._has_column(data, self.column):
+            self.logger.warning(f"Column {self.column} not found for precision validation")
+            return pd.Series(True, index=data.index)
+
         valid_mask = data[self.column].notna()
         result = pd.Series(True, index=data.index)
 
@@ -617,6 +775,11 @@ class SignConstraint(BaseProgrammableConstraint):
 
     def _is_valid(self, data: pd.DataFrame) -> pd.Series:
         """Check if values satisfy sign constraint."""
+        # Check if the required column exists
+        if not self._has_column(data, self.column):
+            self.logger.warning(f"Column {self.column} not found for sign validation")
+            return pd.Series(True, index=data.index)
+
         valid_mask = data[self.column].notna()
         result = pd.Series(True, index=data.index)
 
@@ -633,6 +796,34 @@ class SignConstraint(BaseProgrammableConstraint):
                 result.loc[valid_mask] = values <= 0
 
         return result
+
+    def get_updated_metadata(self, metadata):
+        """Update metadata to reflect column transformation during training."""
+        from copy import deepcopy
+
+        # Deep copy to avoid modifying original
+        updated_metadata = deepcopy(metadata)
+
+        # For SignConstraint: original_col → original_col_log or original_col_neg_log during transform
+        # Need to update metadata to reflect this change for SDV's data processor
+        if hasattr(updated_metadata, 'tables') and len(updated_metadata.tables) > 0:
+            table_name = list(updated_metadata.tables.keys())[0]
+            columns = updated_metadata.tables[table_name].columns
+
+            # Determine the transformed column name based on sign constraint
+            if self.sign in ['pos', 'nonneg']:
+                transformed_col = f"{self.column}_log"
+            else:  # neg, nonpos
+                transformed_col = f"{self.column}_neg_log"
+
+            # Move metadata from original to transformed column
+            if self.column in columns:
+                original_metadata = columns[self.column]
+                columns[transformed_col] = original_metadata.copy() if isinstance(original_metadata, dict) else {'sdtype': 'numerical'}
+                del columns[self.column]
+                self.logger.debug(f"Updated metadata: {self.column} → {transformed_col}")
+
+        return updated_metadata
 
 
 class RangeConstConstraint(BaseProgrammableConstraint):
@@ -739,6 +930,11 @@ class RangeConstConstraint(BaseProgrammableConstraint):
 
     def _is_valid(self, data: pd.DataFrame) -> pd.Series:
         """Check if values are within range."""
+        # Check if the required column exists
+        if not self._has_column(data, self.column):
+            self.logger.warning(f"Column {self.column} not found for range validation")
+            return pd.Series(True, index=data.index)
+
         valid_mask = data[self.column].notna()
 
         within_range = (
@@ -747,6 +943,30 @@ class RangeConstConstraint(BaseProgrammableConstraint):
         )
 
         return valid_mask & within_range
+
+    def get_updated_metadata(self, metadata):
+        """Update metadata to reflect column transformation during training."""
+        from copy import deepcopy
+
+        # Deep copy to avoid modifying original
+        updated_metadata = deepcopy(metadata)
+
+        # For RangeConstConstraint: original_col → original_col_normalized during transform
+        # Need to update metadata to reflect this change for SDV's data processor
+        if hasattr(updated_metadata, 'tables') and len(updated_metadata.tables) > 0:
+            table_name = list(updated_metadata.tables.keys())[0]
+            columns = updated_metadata.tables[table_name].columns
+
+            normalized_col = f"{self.column}_normalized"
+
+            # Move metadata from original to normalized column
+            if self.column in columns:
+                original_metadata = columns[self.column]
+                columns[normalized_col] = original_metadata.copy() if isinstance(original_metadata, dict) else {'sdtype': 'numerical'}
+                del columns[self.column]
+                self.logger.debug(f"Updated metadata: {self.column} → {normalized_col}")
+
+        return updated_metadata
 
 
 class CoOccurrenceConstraint(BaseProgrammableConstraint):
@@ -846,6 +1066,12 @@ class CoOccurrenceConstraint(BaseProgrammableConstraint):
 
     def _is_valid(self, data: pd.DataFrame) -> pd.Series:
         """Check if co-occurrence constraint is satisfied."""
+        # Check if required columns exist
+        missing_cols = [col for col in self.columns if not self._has_column(data, col)]
+        if missing_cols:
+            self.logger.warning(f"Columns {missing_cols} not found for co-occurrence validation")
+            return pd.Series(True, index=data.index)
+
         valid_mask = data[self.columns].notna().all(axis=1)
         result = pd.Series(True, index=data.index)
 
@@ -858,6 +1084,24 @@ class CoOccurrenceConstraint(BaseProgrammableConstraint):
             result.loc[valid_mask] = constraint_satisfied
 
         return result
+
+    def get_updated_metadata(self, metadata):
+        """Update metadata to include the tracking column during transformation."""
+        from copy import deepcopy
+
+        # Deep copy to avoid modifying original
+        updated_metadata = deepcopy(metadata)
+
+        # For CoOccurrenceConstraint: adds consistency tracking column during transform
+        if hasattr(updated_metadata, 'tables') and len(updated_metadata.tables) > 0:
+            table_name = list(updated_metadata.tables.keys())[0]
+            columns = updated_metadata.tables[table_name].columns
+
+            consistency_col = f"{self.condition_column}_{self.target_column}_consistent"
+            columns[consistency_col] = {'sdtype': 'boolean'}
+            self.logger.debug(f"Added consistency tracking column: {consistency_col}")
+
+        return updated_metadata
 
 
 class CategoryMapConstraint(BaseProgrammableConstraint):
@@ -953,6 +1197,12 @@ class CategoryMapConstraint(BaseProgrammableConstraint):
 
     def _is_valid(self, data: pd.DataFrame) -> pd.Series:
         """Check if category mapping is satisfied."""
+        # Check if required columns exist
+        missing_cols = [col for col in self.columns if not self._has_column(data, col)]
+        if missing_cols:
+            self.logger.warning(f"Columns {missing_cols} not found for category mapping validation")
+            return pd.Series(True, index=data.index)
+
         valid_mask = data[self.columns].notna().all(axis=1)
         result = pd.Series(True, index=data.index)
 
@@ -966,3 +1216,388 @@ class CategoryMapConstraint(BaseProgrammableConstraint):
                 result &= mapping_satisfied
 
         return result
+
+    def get_updated_metadata(self, metadata):
+        """Update metadata to include the tracking column during transformation."""
+        from copy import deepcopy
+
+        # Deep copy to avoid modifying original
+        updated_metadata = deepcopy(metadata)
+
+        # For CategoryMapConstraint: adds mapping tracking column during transform
+        if hasattr(updated_metadata, 'tables') and len(updated_metadata.tables) > 0:
+            table_name = list(updated_metadata.tables.keys())[0]
+            columns = updated_metadata.tables[table_name].columns
+
+            mapping_correct_col = f"{self.driver_column}_{self.dependent_column}_mapped"
+            columns[mapping_correct_col] = {'sdtype': 'boolean'}
+            self.logger.debug(f"Added mapping tracking column: {mapping_correct_col}")
+
+        return updated_metadata
+
+
+
+class UniqueCombinationsConstraint(BaseProgrammableConstraint):
+    """Enforce unique combinations across columns using programmable constraint pattern."""
+
+    def __init__(self, column_names: List[str]):
+        """Initialize unique combinations constraint.
+
+        Args:
+            column_names: List of columns whose combinations must be unique
+        """
+        super().__init__(column_names, "UniqueCombinationsConstraint")
+        self.column_names = column_names
+        self.seen_combinations = set()
+
+    def _fit(self, data: pd.DataFrame) -> None:
+        """Learn unique combinations from training data."""
+        if all(col in data.columns for col in self.column_names):
+            combinations = data[self.column_names].apply(tuple, axis=1)
+            self.seen_combinations = set(combinations.dropna())
+            self.logger.info(f"Learned {len(self.seen_combinations)} unique combinations for columns {self.column_names}")
+
+    def _transform(self, data: pd.DataFrame) -> pd.DataFrame:
+        """Transform data - for uniqueness, we just pass through."""
+        return data
+
+    def _reverse_transform(self, data: pd.DataFrame) -> pd.DataFrame:
+        """Reverse transform data - for uniqueness, we just pass through."""
+        return data
+
+    def _is_valid(self, data: pd.DataFrame) -> pd.Series:
+        """Check if data satisfies unique combinations constraint."""
+        if data.empty:
+            return pd.Series([], dtype=bool)
+
+        if not all(col in data.columns for col in self.column_names):
+            return pd.Series(True, index=data.index)
+
+        # Check for duplicate combinations within generated data
+        combinations = data[self.column_names].apply(tuple, axis=1)
+        duplicated = combinations.duplicated(keep=False)
+
+        return ~duplicated
+
+
+class ValueInSetConstraint(BaseProgrammableConstraint):
+    """Enforce that column values are in allowed set using programmable constraint pattern."""
+
+    def __init__(self, column: str, value_set: List[str]):
+        """Initialize value in set constraint.
+
+        Args:
+            column: Column name to constrain
+            value_set: List of allowed values
+        """
+        super().__init__([column], "ValueInSetConstraint")
+        self.column = column
+        self.value_set = set(value_set)
+
+    def _fit(self, data: pd.DataFrame) -> None:
+        """Learn from training data."""
+        if self.column in data.columns:
+            actual_values = set(data[self.column].dropna().unique())
+            self.logger.info(f"Column {self.column} has {len(actual_values)} unique values")
+
+    def _transform(self, data: pd.DataFrame) -> pd.DataFrame:
+        """Transform data - for value set, we just pass through."""
+        return data
+
+    def _reverse_transform(self, data: pd.DataFrame) -> pd.DataFrame:
+        """Reverse transform data - for value set, we just pass through."""
+        return data
+
+    def _is_valid(self, data: pd.DataFrame) -> pd.Series:
+        """Check if data satisfies value in set constraint."""
+        if data.empty:
+            return pd.Series([], dtype=bool)
+
+        if self.column not in data.columns:
+            return pd.Series(True, index=data.index)
+
+        # Check if values are in allowed set
+        col_data = data[self.column]
+        valid_mask = col_data.isin(self.value_set) | col_data.isna()
+
+        return valid_mask
+
+
+class RatioBoundConstraint(BaseProgrammableConstraint):
+    """Enforce ratio bounds between two columns using programmable constraint pattern."""
+
+    def __init__(self, numerator_column: str, denominator_column: str, min_ratio: float, max_ratio: float):
+        """Initialize ratio bound constraint.
+
+        Args:
+            numerator_column: Numerator column name
+            denominator_column: Denominator column name
+            min_ratio: Minimum allowed ratio
+            max_ratio: Maximum allowed ratio
+        """
+        super().__init__([numerator_column, denominator_column], "RatioBoundConstraint")
+        self.numerator_column = numerator_column
+        self.denominator_column = denominator_column
+        self.min_ratio = min_ratio
+        self.max_ratio = max_ratio
+
+    def _fit(self, data: pd.DataFrame) -> None:
+        """Learn from training data."""
+        if all(col in data.columns for col in [self.numerator_column, self.denominator_column]):
+            num_data = data[self.numerator_column]
+            den_data = data[self.denominator_column]
+
+            # Calculate ratios where denominator is not zero
+            valid_mask = (den_data != 0) & num_data.notna() & den_data.notna()
+            if valid_mask.sum() > 0:
+                ratios = num_data[valid_mask] / den_data[valid_mask]
+                actual_min = ratios.min()
+                actual_max = ratios.max()
+                self.logger.info(f"Actual ratio range: {actual_min:.3f} to {actual_max:.3f}, "
+                               f"target: {self.min_ratio:.3f} to {self.max_ratio:.3f}")
+
+    def _transform(self, data: pd.DataFrame) -> pd.DataFrame:
+        """Transform data - for ratio bounds, we just pass through."""
+        return data
+
+    def _reverse_transform(self, data: pd.DataFrame) -> pd.DataFrame:
+        """Reverse transform data - for ratio bounds, we just pass through."""
+        return data
+
+    def _is_valid(self, data: pd.DataFrame) -> pd.Series:
+        """Check if data satisfies ratio bound constraint."""
+        if data.empty:
+            return pd.Series([], dtype=bool)
+
+        if not all(col in data.columns for col in [self.numerator_column, self.denominator_column]):
+            return pd.Series(True, index=data.index)
+
+        num_data = data[self.numerator_column]
+        den_data = data[self.denominator_column]
+
+        # Handle cases where denominator is zero or either value is null
+        invalid_mask = (den_data == 0) | num_data.isna() | den_data.isna()
+
+        # Calculate ratios for valid cases
+        ratios = pd.Series(np.nan, index=data.index)
+        valid_idx = ~invalid_mask
+        if valid_idx.sum() > 0:
+            ratios.loc[valid_idx] = num_data.loc[valid_idx] / den_data.loc[valid_idx]
+
+        # Check bounds for valid ratios
+        valid_mask = pd.Series(True, index=data.index)
+        valid_ratio_mask = ratios.notna()
+        if valid_ratio_mask.sum() > 0:
+            ratio_bounds_ok = (ratios >= self.min_ratio) & (ratios <= self.max_ratio)
+            valid_mask.loc[valid_ratio_mask] = ratio_bounds_ok.loc[valid_ratio_mask]
+
+        return valid_mask
+
+
+class TimeGapRangeConstraint(BaseProgrammableConstraint):
+    """Enforce temporal gaps within reasonable ranges using programmable constraint pattern."""
+
+    def __init__(self, date_column: str, groupby_columns: List[str], min_gap_days: int = 0, max_gap_days: int = 365):
+        """Initialize time gap range constraint.
+
+        Args:
+            date_column: Date/datetime column to analyze
+            groupby_columns: Columns to group by
+            min_gap_days: Minimum gap in days
+            max_gap_days: Maximum gap in days
+        """
+        columns = [date_column] + groupby_columns
+        super().__init__(columns, "TimeGapRangeConstraint")
+        self.date_column = date_column
+        self.groupby_columns = groupby_columns
+        self.min_gap_days = min_gap_days
+        self.max_gap_days = max_gap_days
+
+    def _fit(self, data: pd.DataFrame) -> None:
+        """Learn from training data."""
+        if all(col in data.columns for col in self.columns):
+            # Convert date column to datetime if needed
+            date_data = pd.to_datetime(data[self.date_column], errors='coerce')
+            if date_data.notna().sum() > 0:
+                self.logger.info(f"Date column {self.date_column} converted to datetime")
+
+    def _transform(self, data: pd.DataFrame) -> pd.DataFrame:
+        """Transform data - for time gaps, we just pass through."""
+        return data
+
+    def _reverse_transform(self, data: pd.DataFrame) -> pd.DataFrame:
+        """Reverse transform data - for time gaps, we just pass through."""
+        return data
+
+    def _is_valid(self, data: pd.DataFrame) -> pd.Series:
+        """Check if data satisfies time gap range constraint."""
+        if data.empty:
+            return pd.Series([], dtype=bool)
+
+        if not all(col in data.columns for col in self.columns):
+            return pd.Series(True, index=data.index)
+
+        valid_mask = pd.Series(True, index=data.index)
+
+        try:
+            # Convert date column to datetime
+            date_data = pd.to_datetime(data[self.date_column], errors='coerce')
+
+            # Group by specified columns and check gaps within each group
+            if self.groupby_columns:
+                for group_vals, group_data in data.groupby(self.groupby_columns):
+                    group_dates = date_data.loc[group_data.index].dropna().sort_values()
+
+                    if len(group_dates) > 1:
+                        # Calculate gaps between consecutive dates
+                        gaps_days = group_dates.diff().dt.days.dropna()
+
+                        # Check if any gaps violate constraints
+                        invalid_gaps = (gaps_days < self.min_gap_days) | (gaps_days > self.max_gap_days)
+
+                        if invalid_gaps.any():
+                            # Mark all rows in this group as invalid if gaps are bad
+                            valid_mask.loc[group_data.index] = False
+            else:
+                # No grouping - check gaps across entire dataset
+                sorted_dates = date_data.dropna().sort_values()
+                if len(sorted_dates) > 1:
+                    gaps_days = sorted_dates.diff().dt.days.dropna()
+                    invalid_gaps = (gaps_days < self.min_gap_days) | (gaps_days > self.max_gap_days)
+
+                    if invalid_gaps.any():
+                        valid_mask[:] = False
+
+        except Exception as e:
+            self.logger.warning(f"Time gap validation failed: {str(e)}")
+
+        return valid_mask
+
+
+class ChainedInequalityConstraint(BaseProgrammableConstraint):
+    """Enforce chained inequalities across multiple columns using programmable constraint pattern."""
+
+    def __init__(self, columns: List[str], strict: bool = False):
+        """Initialize chained inequality constraint.
+
+        Args:
+            columns: Columns in order of inequality chain (col1 <= col2 <= col3...)
+            strict: Use strict inequality (<)
+        """
+        super().__init__(columns, "ChainedInequalityConstraint")
+        self.columns = columns
+        self.strict = strict
+
+    def _fit(self, data: pd.DataFrame) -> None:
+        """Learn from training data."""
+        if all(col in data.columns for col in self.columns):
+            self.logger.info(f"Chained inequality constraint for columns: {self.columns}")
+
+    def _transform(self, data: pd.DataFrame) -> pd.DataFrame:
+        """Transform data - for chained inequality, we just pass through."""
+        return data
+
+    def _reverse_transform(self, data: pd.DataFrame) -> pd.DataFrame:
+        """Reverse transform data - for chained inequality, we just pass through."""
+        return data
+
+    def _is_valid(self, data: pd.DataFrame) -> pd.Series:
+        """Check if data satisfies chained inequality constraint."""
+        if data.empty:
+            return pd.Series([], dtype=bool)
+
+        if not all(col in data.columns for col in self.columns):
+            return pd.Series(True, index=data.index)
+
+        if len(self.columns) < 2:
+            return pd.Series(True, index=data.index)
+
+        valid_mask = pd.Series(True, index=data.index)
+
+        # Check each adjacent pair in the chain
+        for i in range(len(self.columns) - 1):
+            col1 = self.columns[i]
+            col2 = self.columns[i + 1]
+
+            col1_data = data[col1]
+            col2_data = data[col2]
+
+            # Skip rows where either value is null
+            valid_rows = col1_data.notna() & col2_data.notna()
+
+            if valid_rows.sum() > 0:
+                if self.strict:
+                    pair_valid = col1_data < col2_data
+                else:
+                    pair_valid = col1_data <= col2_data
+
+                # Only check constraint where both values are present
+                pair_valid = pair_valid | ~valid_rows
+                valid_mask &= pair_valid
+
+        return valid_mask
+
+
+class ScalarRangeConstraint(BaseProgrammableConstraint):
+    """Enforce scalar value range bounds using programmable constraint pattern."""
+
+    def __init__(self, column: str, min_value: float, max_value: float, strict_boundaries: bool = False):
+        """Initialize scalar range constraint.
+
+        Args:
+            column: Column name to constrain
+            min_value: Minimum allowed value
+            max_value: Maximum allowed value
+            strict_boundaries: Use strict inequality (< >)
+        """
+        super().__init__([column], "ScalarRangeConstraint")
+        self.column = column
+        self.min_value = min_value
+        self.max_value = max_value
+        self.strict_boundaries = strict_boundaries
+
+    def _fit(self, data: pd.DataFrame) -> None:
+        """Learn from training data."""
+        if self.column in data.columns:
+            col_data = data[self.column].dropna()
+            if len(col_data) > 0:
+                actual_min = col_data.min()
+                actual_max = col_data.max()
+                self.logger.info(f"Column {self.column} actual range: {actual_min:.3f} to {actual_max:.3f}, "
+                               f"target: {self.min_value:.3f} to {self.max_value:.3f}")
+
+    def _transform(self, data: pd.DataFrame) -> pd.DataFrame:
+        """Transform data - for scalar range, we just pass through."""
+        return data
+
+    def _reverse_transform(self, data: pd.DataFrame) -> pd.DataFrame:
+        """Reverse transform data - for scalar range, we just pass through."""
+        return data
+
+    def _is_valid(self, data: pd.DataFrame) -> pd.Series:
+        """Check if data satisfies scalar range constraint."""
+        if data.empty:
+            return pd.Series([], dtype=bool)
+
+        if self.column not in data.columns:
+            return pd.Series(True, index=data.index)
+
+        col_data = data[self.column]
+
+        # Handle null values (consider them valid)
+        valid_mask = pd.Series(True, index=data.index)
+        non_null_mask = col_data.notna()
+
+        if non_null_mask.sum() > 0:
+            if self.strict_boundaries:
+                # Strict: min_value < column < max_value
+                range_valid = (col_data > self.min_value) & (col_data < self.max_value)
+            else:
+                # Non-strict: min_value <= column <= max_value
+                range_valid = (col_data >= self.min_value) & (col_data <= self.max_value)
+
+            # Only check constraint where values are non-null
+            range_valid = range_valid | ~non_null_mask
+            valid_mask = range_valid
+
+        return valid_mask

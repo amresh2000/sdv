@@ -11,10 +11,15 @@ from .programmable_constraints import (
     SignConstraint,
     RangeConstConstraint,
     CoOccurrenceConstraint,
-    CategoryMapConstraint
+    CategoryMapConstraint,
+    ValueInSetConstraint,
+    RatioBoundConstraint,
+    TimeGapRangeConstraint,
+    ChainedInequalityConstraint,
+    UniqueCombinationsConstraint,
+    ScalarRangeConstraint
 )
 from .group_constraints import (
-    GroupCardinalityConstraint,
     GroupDistinctConstraint,
     GroupExistsInSetConstraint,
     GroupSumEqualsConstraint,
@@ -46,9 +51,14 @@ class ProgrammableConstraintFactory:
             "PRECISION_STEP": PrecisionStepConstraint,
             "CO_OCCURRENCE": CoOccurrenceConstraint,
             "CATEGORY_MAP": CategoryMapConstraint,
+            "VALUE_IN_SET": ValueInSetConstraint,
+            "RATIO_BOUND": RatioBoundConstraint,
+            "TIME_GAP_RANGE": TimeGapRangeConstraint,
+            "CHAINED_INEQUALITY": ChainedInequalityConstraint,
+            "UNIQUE_COMBINATIONS": UniqueCombinationsConstraint,
+            "SCALAR_RANGE": ScalarRangeConstraint,
 
             # Group constraints
-            "GROUP_CARDINALITY": GroupCardinalityConstraint,
             "GROUP_DISTINCT": GroupDistinctConstraint,
             "GROUP_EXISTS_IN_SET": GroupExistsInSetConstraint,
             "GROUP_SUM_EQUALS": GroupSumEqualsConstraint,
@@ -121,14 +131,6 @@ class ProgrammableConstraintFactory:
                 )
 
             # Group constraints
-            elif constraint_name == "GROUP_CARDINALITY":
-                return constraint_class(
-                    groupby_columns=params["groupby_columns"],
-                    cardinality=params["cardinality"],
-                    id_column=params["id_column"],
-                    id_template=params.get("id_template", "{group}-{seq:04d}")
-                )
-
             elif constraint_name == "GROUP_DISTINCT":
                 return constraint_class(
                     groupby_columns=params["groupby_columns"],
@@ -184,7 +186,8 @@ class ProgrammableConstraintFactory:
             elif constraint_name == "FIXED_NULL_COMBINATIONS":
                 return constraint_class(
                     columns=params["columns"],
-                    null_patterns=params["null_patterns"]
+                    allow_new_patterns=params.get("allow_new_patterns", False),
+                    min_pattern_frequency=params.get("min_pattern_frequency", 1)
                 )
 
             elif constraint_name == "DUPLICATE_POLICY":
@@ -192,6 +195,48 @@ class ProgrammableConstraintFactory:
                     columns=params["columns"],
                     policy=params.get("policy", "keep_first"),
                     max_duplicates=params.get("max_duplicates", 0)
+                )
+
+            # Missing constraints from registry
+            elif constraint_name == "VALUE_IN_SET":
+                return constraint_class(
+                    column=params["column"],
+                    value_set=params["value_set"]
+                )
+
+            elif constraint_name == "RATIO_BOUND":
+                return constraint_class(
+                    numerator_column=params["numerator_column"],
+                    denominator_column=params["denominator_column"],
+                    min_ratio=params["min_ratio"],
+                    max_ratio=params["max_ratio"]
+                )
+
+            elif constraint_name == "TIME_GAP_RANGE":
+                return constraint_class(
+                    date_column=params["date_column"],
+                    groupby_columns=params["groupby_columns"],
+                    min_gap_days=params.get("min_gap_days", 0),
+                    max_gap_days=params.get("max_gap_days", 365)
+                )
+
+            elif constraint_name == "CHAINED_INEQUALITY":
+                return constraint_class(
+                    columns=params["columns"],
+                    strict=params.get("strict", False)
+                )
+
+            elif constraint_name == "UNIQUE_COMBINATIONS":
+                return constraint_class(
+                    column_names=params["column_names"]
+                )
+
+            elif constraint_name == "SCALAR_RANGE":
+                return constraint_class(
+                    column=params["column"],
+                    min_value=params["min_value"],
+                    max_value=params["max_value"],
+                    strict_boundaries=params.get("strict_boundaries", False)
                 )
 
             else:
@@ -239,9 +284,14 @@ class ProgrammableConstraintFactory:
             "PRECISION_STEP": ["column"],
             "CO_OCCURRENCE": ["condition_column", "condition_value", "target_column", "target_value"],
             "CATEGORY_MAP": ["driver_column", "dependent_column", "category_map"],
+            "VALUE_IN_SET": ["column", "value_set"],
+            "RATIO_BOUND": ["numerator_column", "denominator_column", "min_ratio", "max_ratio"],
+            "TIME_GAP_RANGE": ["date_column", "groupby_columns"],
+            "CHAINED_INEQUALITY": ["columns"],
+            "UNIQUE_COMBINATIONS": ["column_names"],
+            "SCALAR_RANGE": ["column", "min_value", "max_value"],
 
             # Group constraints
-            "GROUP_CARDINALITY": ["groupby_columns", "cardinality", "id_column"],
             "GROUP_DISTINCT": ["groupby_columns", "target_column"],
             "GROUP_EXISTS_IN_SET": ["groupby_columns", "target_column", "allowed_values"],
             "GROUP_SUM_EQUALS": ["groupby_columns", "sum_columns", "target_column"],
@@ -300,20 +350,7 @@ class ProgrammableConstraintFactory:
                         errors["category_map"] = "category_map cannot be empty"
 
             # Group constraint validations
-            elif constraint_name == "GROUP_CARDINALITY":
-                if "cardinality" in params:
-                    try:
-                        cardinality = int(params["cardinality"])
-                        if cardinality <= 0:
-                            errors["cardinality"] = "cardinality must be positive"
-                    except (ValueError, TypeError):
-                        errors["cardinality"] = "cardinality must be an integer"
-
-                if "groupby_columns" in params:
-                    if not isinstance(params["groupby_columns"], list) or len(params["groupby_columns"]) == 0:
-                        errors["groupby_columns"] = "groupby_columns must be a non-empty list"
-
-            elif constraint_name in ["GROUP_DISTINCT", "GROUP_EXISTS_IN_SET", "GROUP_SUM_EQUALS",
+            if constraint_name in ["GROUP_DISTINCT", "GROUP_EXISTS_IN_SET", "GROUP_SUM_EQUALS",
                                    "MONOTONIC_WITHIN_GROUP", "LAG_RELATION_WITHIN_GROUP"]:
                 if "groupby_columns" in params:
                     if not isinstance(params["groupby_columns"], list) or len(params["groupby_columns"]) == 0:
