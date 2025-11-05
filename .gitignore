@@ -210,10 +210,6 @@ datasets/
 *.pickle
 *.pkl
 
-# Model artifacts
-models/
-*.model
-*.joblib
 
 # Jupyter notebooks (optional - uncomment if you don't want to track notebooks)
 # *.ipynb
