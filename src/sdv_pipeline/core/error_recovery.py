@@ -203,37 +203,18 @@ class ErrorRecoveryManager:
         """
         correlation_id = "test_correlation_id"
 
-        self.logger.info(
-            self.logger,
-            "operation_start",
-            f"Starting operation with recovery: {operation_name}",
-            operation_name=operation_name,
-            correlation_id=correlation_id
-        )
+        self.logger.info(f"Starting operation with recovery: {operation_name}")
 
         last_error = None
 
         for attempt in range(1, self.strategy.max_retries + 1):
             try:
-                self.logger.info(
-                    self.logger,
-                    "operation_attempt",
-                    f"Attempting operation: {operation_name}",
-                    operation_name=operation_name,
-                    attempt_number=attempt,
-                    max_retries=self.strategy.max_retries
-                )
+                self.logger.info(f"Attempting operation: {operation_name} (attempt {attempt}/{self.strategy.max_retries})")
 
                 # Execute primary operation
                 result = operation(*args, **kwargs)
 
-                self.logger.info(
-                    self.logger,
-                    "operation_success",
-                    f"Operation completed successfully: {operation_name}",
-                    operation_name=operation_name,
-                    attempt_number=attempt
-                )
+                self.logger.info(f"Operation completed successfully: {operation_name} (attempt {attempt})")
 
                 return result
 
@@ -254,100 +235,62 @@ class ErrorRecoveryManager:
                 )
 
                 self.logger.info(
-                    self.logger,
-                    "security_event" if severity == ErrorSeverity.CRITICAL else "operation_error",
-                    f"Operation failed: {operation_name}",
-                    operation_name=operation_name,
-                    attempt_number=attempt,
-                    error_type=error_context.error_type,
-                    error_message=error_context.error_message,
-                    severity=severity.value
+                    f"Operation failed: {operation_name} (attempt {attempt}) - "
+                    f"Error: {error_context.error_type}: {error_context.error_message} "
+                    f"(severity: {severity.value})"
                 )
 
                 recovery_action = self.decide_recovery_action(error_context)
 
                 if recovery_action == RecoveryAction.EMERGENCY_STOP:
-                    self.logger.info(
-                        self.logger,
-                        "security_event",
-                        f"Emergency stop triggered: {operation_name}",
-                        operation_name=operation_name,
-                        error_type=error_context.error_type,
-                        recovery_action=recovery_action.value
+                    self.logger.critical(
+                        f"EMERGENCY STOP triggered: {operation_name} - "
+                        f"Error: {error_context.error_type} (action: {recovery_action.value})"
                     )
                     raise error
 
                 elif recovery_action == RecoveryAction.ABORT:
-                    self.logger.info(
-                        self.logger,
-                        "operation_aborted",
-                        f"Operation aborted: {operation_name}",
-                        operation_name=operation_name,
-                        recovery_action=recovery_action.value
+                    self.logger.warning(
+                        f"Operation aborted: {operation_name} (action: {recovery_action.value})"
                     )
                     raise error
 
                 elif recovery_action == RecoveryAction.SKIP:
-                    self.logger.info(
-                        self.logger,
-                        "operation_skipped",
-                        f"Operation skipped after failures: {operation_name}",
-                        operation_name=operation_name,
-                        recovery_action=recovery_action.value
+                    self.logger.warning(
+                        f"Operation skipped after failures: {operation_name} (action: {recovery_action.value})"
                     )
                     return None
 
                 elif recovery_action == RecoveryAction.RETRY_WITH_FALLBACK and fallback_operation:
                     self.logger.info(
-                        self.logger,
-                        "fallback_attempt",
-                        f"Attempting fallback operation: {operation_name}",
-                        operation_name=operation_name,
-                        attempt_number=attempt
+                        f"Attempting fallback operation: {operation_name} (attempt {attempt})"
                     )
 
                     try:
                         result = fallback_operation(*args, **kwargs)
 
                         self.logger.info(
-                            self.logger,
-                            "fallback_success",
-                            f"Fallback operation succeeded: {operation_name}",
-                            operation_name=operation_name,
-                            attempt_number=attempt
+                            f"Fallback operation succeeded: {operation_name} (attempt {attempt})"
                         )
 
                         return result
                     except Exception as fallback_error:
-                        self.logger.info(
-                            self.logger,
-                            "fallback_failed",
-                            f"Fallback operation failed: {operation_name}",
-                            operation_name=operation_name,
-                            fallback_error=str(fallback_error)
+                        self.logger.warning(
+                            f"Fallback operation failed: {operation_name} - Error: {str(fallback_error)}"
                         )
 
                 # Wait before retry
                 if attempt < self.strategy.max_retries:
                     delay = self.calculate_delay(attempt)
                     self.logger.info(
-                        self.logger,
-                        "retry_delay",
-                        f"Waiting before retry: {operation_name}",
-                        operation_name=operation_name,
-                        delay_seconds=delay,
-                        next_attempt=attempt + 1
+                        f"Waiting {delay:.1f}s before retry: {operation_name} (next attempt: {attempt + 1})"
                     )
                     time.sleep(delay)
 
         # All retries exhausted
-        self.logger.info(
-            self.logger,
-            "operation_failed_final",
-            f"Operation failed after all retries: {operation_name}",
-            operation_name=operation_name,
-            total_attempts=self.strategy.max_retries,
-            final_error=str(last_error)
+        self.logger.error(
+            f"Operation failed after all retries: {operation_name} "
+            f"(total attempts: {self.strategy.max_retries}) - Final error: {str(last_error)}"
         )
 
         raise last_error
@@ -411,13 +354,7 @@ class DataIntegrityChecker:
             raise ValueError(f"DataFrame is None after {operation_name}")
 
         if df.empty:
-            self.logger.info(
-                logger,
-                "data_integrity_warning",
-                f"DataFrame is empty after {operation_name}",
-                operation_name=operation_name,
-                row_count=0
-            )
+            logger.warning(f"DataFrame is empty after {operation_name}")
             return False
 
         # Check for excessive NaN values
@@ -426,26 +363,17 @@ class DataIntegrityChecker:
         nan_ratio = nan_cells / total_cells if total_cells > 0 else 0
 
         if nan_ratio > 0.5:  # More than 50% NaN
-            self.logger.info(
-                logger,
-                "data_integrity_warning",
-                f"High NaN ratio detected after {operation_name}",
-                operation_name=operation_name,
-                nan_ratio=nan_ratio,
-                total_cells=total_cells,
-                nan_cells=nan_cells
+            logger.warning(
+                f"High NaN ratio detected after {operation_name}: "
+                f"{nan_ratio:.1%} ({nan_cells}/{total_cells} cells)"
             )
             return False
 
         # Check for duplicate columns
         duplicate_columns = df.columns[df.columns.duplicated()].tolist()
         if duplicate_columns:
-            self.logger.info(
-                logger,
-                "data_integrity_warning",
-                f"Duplicate columns detected after {operation_name}",
-                operation_name=operation_name,
-                duplicate_columns=duplicate_columns
+            logger.warning(
+                f"Duplicate columns detected after {operation_name}: {duplicate_columns}"
             )
 
         # Check for memory corruption signs
@@ -456,13 +384,9 @@ class DataIntegrityChecker:
         except Exception as e:
             raise ValueError(f"DataFrame corruption detected after {operation_name}: {str(e)}")
 
-        self.logger.info(
-            logger,
-            "data_integrity_passed",
-            f"DataFrame integrity validated after {operation_name}",
-            operation_name=operation_name,
-            shape=df.shape,
-            nan_ratio=nan_ratio
+        logger.info(
+            f"DataFrame integrity validated after {operation_name}: "
+            f"shape {df.shape}, NaN ratio {nan_ratio:.1%}"
         )
 
         return True
@@ -500,13 +424,8 @@ class DataIntegrityChecker:
             unexpected_changes.append("column_change")
 
         if unexpected_changes:
-            self.logger.info(
-                logger,
-                "data_integrity_warning",
-                f"Unexpected data changes during {operation_name}",
-                operation_name=operation_name,
-                unexpected_changes=unexpected_changes,
-                comparison=comparison
+            logger.warning(
+                f"Unexpected data changes during {operation_name}: {unexpected_changes}"
             )
 
         return comparison

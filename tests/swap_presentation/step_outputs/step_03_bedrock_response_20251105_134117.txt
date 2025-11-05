@@ -1,0 +1,93 @@
+=== BEDROCK LLM RESPONSE ===
+Model: anthropic.claude-3-5-sonnet-20240620-v1:0
+Timestamp: 20251105_134117
+
+=== RAW CLAUDE OUTPUT ===
+{
+  "columns": [
+    {
+      "name": "customer_id",
+      "sdv_type": "text",
+      "id_regex": "CUST\\d{4}"
+    },
+    {
+      "name": "transaction_id",
+      "sdv_type": "text",
+      "id_regex": "TXN\\d{5}"
+    },
+    {
+      "name": "account_type",
+      "sdv_type": "categorical"
+    },
+    {
+      "name": "account_status",
+      "sdv_type": "categorical"
+    },
+    {
+      "name": "transaction_type",
+      "sdv_type": "categorical"
+    },
+    {
+      "name": "amount",
+      "sdv_type": "numerical"
+    },
+    {
+      "name": "transaction_date",
+      "sdv_type": "datetime",
+      "datetime_format": "%Y-%m-%d"
+    },
+    {
+      "name": "transaction_time",
+      "sdv_type": "datetime",
+      "datetime_format": "%H:%M:%S"
+    }
+  ]
+}
+---
+{
+  "constraints": [
+    {
+      "name": "UNIQUE",
+      "params": {
+        "column_names": ["transaction_id"]
+      }
+    },
+    {
+      "name": "VALUE_IN_SET",
+      "params": {
+        "column": "account_type",
+        "value_set": ["INVESTMENT", "CREDIT", "CHECKING", "SAVINGS"]
+      }
+    },
+    {
+      "name": "VALUE_IN_SET",
+      "params": {
+        "column": "account_status",
+        "value_set": ["ACTIVE", "INACTIVE", "SUSPENDED"]
+      }
+    },
+    {
+      "name": "VALUE_IN_SET",
+      "params": {
+        "column": "transaction_type",
+        "value_set": ["DEPOSIT", "TRANSFER", "PAYMENT", "WITHDRAWAL"]
+      }
+    },
+    {
+      "name": "SCALAR_RANGE",
+      "params": {
+        "column": "amount",
+        "min_value": 10,
+        "max_value": 5000
+      }
+    },
+    {
+      "name": "SCALAR_RANGE",
+      "params": {
+        "column": "transaction_date",
+        "min_value": "2024-11-05",
+        "max_value": "2025-11-04"
+      }
+    }
+  ]
+}
