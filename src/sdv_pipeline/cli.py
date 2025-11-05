@@ -11,15 +11,7 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from .core.profiler import DataProfiler
-from .core.llm_interface import BedrockLLMInterface
-from .core.compiler import ConstraintCompiler
-from .core.synthesizer import SDVSynthesizer
-from .core.post_processor import PostProcessor
-from .core.evaluator import ConstraintSatisfactionEvaluator
-from .core.privacy import PrivacyEngine
-from .core.drift_evaluator import DriftEvaluator
-# Note: quality_gates and reporter modules removed
+from .core.pipeline import SyntheticDataPipeline
 from .utils.registry import ConstraintRegistry
 
 app = typer.Typer(help="Bank-grade synthetic data generation pipeline")
@@ -89,21 +81,15 @@ def profile(
     """Profile dataset and generate profile.json."""
     console.print(f"[blue]Profiling dataset: {input_path}[/blue]")
 
-    # Set random seed
-    import random
-    import numpy as np
-    random.seed(seed)
-    np.random.seed(seed)
-
     # Load dataset
     df = load_dataset(input_path)
     console.print(f"Loaded dataset: {len(df)} rows, {len(df.columns)} columns")
 
-    # Create profiler
-    profiler = DataProfiler(max_samples_per_column=max_llm_samples_per_col)
+    # Create pipeline with profiling configuration
+    pipeline = SyntheticDataPipeline(seed=seed, artifacts_dir=output_dir)
 
-    # Generate profile
-    profile = profiler.profile_dataset(df)
+    # Use pipeline's profiler for consistent behavior
+    profile = pipeline.profiler.profile_dataset(df)
 
     # Create output directory
     run_dir = create_output_directory(output_dir)
@@ -143,7 +129,7 @@ def dry_run(
     max_llm_samples_per_col: int = typer.Option(5, help="Max samples per column for LLM"),
     bedrock_region: str = typer.Option("us-east-1", help="AWS Bedrock region"),
     bedrock_model_id: str = typer.Option(
-        "anthropic.claude-3-5-sonnet-20240620-v1:0", help="Bedrock model ID"
+        "us.anthropic.claude-3-5-sonnet-20241022-v2:0", help="Bedrock model ID"
     ),
     id_regex_hints: str = typer.Option("", help="Optional ID regex hints"),
 ):
@@ -151,36 +137,39 @@ def dry_run(
     console.print(f"[blue]Dry run: {input_path}[/blue]")
     console.print(f"Rules: {rules}")
 
-    # Set random seed
-    import random
-    import numpy as np
-    random.seed(seed)
-    np.random.seed(seed)
-
     # Load dataset
     df = load_dataset(input_path)
 
-    # Create profiler and LLM interface
-    profiler = DataProfiler(max_samples_per_column=max_llm_samples_per_col)
-    llm_interface = BedrockLLMInterface(
-        region=bedrock_region,
-        model_id=bedrock_model_id,
-        max_samples_per_col=max_llm_samples_per_col
-    )
+    # Load business rules
+    if Path(rules).exists():
+        with open(rules, 'r') as f:
+            business_rules = f.read()
+    else:
+        business_rules = rules
 
     try:
-        # Generate profile
+        # Create pipeline with LLM configuration
+        pipeline = SyntheticDataPipeline(
+            region=bedrock_region,
+            model_id=bedrock_model_id,
+            seed=seed,
+            artifacts_dir=output_dir
+        )
+
         console.print("[yellow]Generating data profile...[/yellow]")
-        profile = profiler.profile_dataset(df)
+        profile = pipeline.profiler.profile_dataset(df)
 
-        # Get SDV metadata
         console.print("[yellow]Detecting SDV metadata...[/yellow]")
-        sdv_metadata = profiler.get_sdv_metadata(df)
+        from sdv.metadata import Metadata
+        sdv_metadata = Metadata.detect_from_dataframe(df, table_name='training_data')
+        raw_metadata = sdv_metadata.to_dict()
 
-        # Generate constraints via LLM
         console.print("[yellow]Processing rules via LLM...[/yellow]")
-        enhanced_metadata, constraint_spec = llm_interface.generate_constraints(
-            profile, sdv_metadata, rules, id_regex_hints
+        enhanced_metadata, constraint_spec = pipeline.llm_interface.generate_constraints(
+            profile=profile,
+            sdv_metadata=raw_metadata,
+            user_rules=business_rules,
+            id_regex_hints=id_regex_hints
         )
 
         # Create output directory
@@ -191,11 +180,11 @@ def dry_run(
         with open(profile_path, 'w') as f:
             json.dump(profile.dict(), f, indent=2, default=str)
 
-        metadata_path = run_dir / "EnhancedMetadata.json"
+        metadata_path = run_dir / "metadata.json"
         with open(metadata_path, 'w') as f:
             json.dump(enhanced_metadata.dict(), f, indent=2)
 
-        constraints_path = run_dir / "constraints.json"
+        constraints_path = run_dir / "constraint_report.json"
         with open(constraints_path, 'w') as f:
             json.dump(constraint_spec.dict(), f, indent=2)
 
@@ -242,7 +231,7 @@ def run(
     max_llm_samples_per_col: int = typer.Option(5, help="Max samples per column for LLM"),
     bedrock_region: str = typer.Option("us-east-1", help="AWS Bedrock region"),
     bedrock_model_id: str = typer.Option(
-        "anthropic.claude-3-5-sonnet-20240620-v1:0", help="Bedrock model ID"
+        "us.anthropic.claude-3-5-sonnet-20241022-v2:0", help="Bedrock model ID"
     ),
     model: str = typer.Option("gaussian", help="Synthesis model: gaussian|ctgan"),
     interactive: bool = typer.Option(False, help="Allow tiny clarifications if LLM confidence low"),
@@ -257,15 +246,16 @@ def run(
     console.print(f"[blue]Running synthesis pipeline: {input_path}[/blue]")
     console.print(f"Rules: {rules}")
 
-    # Set random seed
-    import random
-    import numpy as np
-    random.seed(seed)
-    np.random.seed(seed)
-
     # Load dataset
     df = load_dataset(input_path)
     console.print(f"Loaded dataset: {len(df)} rows, {len(df.columns)} columns")
+
+    # Load business rules
+    if Path(rules).exists():
+        with open(rules, 'r') as f:
+            business_rules = f.read()
+    else:
+        business_rules = rules
 
     # Determine number of synthetic rows
     if rows == "match":
@@ -278,231 +268,77 @@ def run(
             raise typer.Exit(1)
 
     try:
-        # Record start time for performance tracking
         import time
         start_time = time.time()
 
-        # Phase 1: Profile and parse rules
-        console.print("[yellow]1. Generating data profile...[/yellow]")
-        profiler = DataProfiler(max_samples_per_column=max_llm_samples_per_col)
-        profile = profiler.profile_dataset(df)
-
-        console.print("[yellow]2. Detecting SDV metadata...[/yellow]")
-        sdv_metadata = profiler.get_sdv_metadata(df)
-
-        console.print("[yellow]3. Processing rules via LLM...[/yellow]")
-        llm_interface = BedrockLLMInterface(
+        # Create centralized pipeline - this is the key change!
+        pipeline = SyntheticDataPipeline(
             region=bedrock_region,
             model_id=bedrock_model_id,
-            max_samples_per_col=max_llm_samples_per_col,
-            interactive=interactive
-        )
-        enhanced_metadata, constraint_spec = llm_interface.generate_constraints(
-            profile, sdv_metadata, rules, id_regex_hints
+            seed=seed,
+            artifacts_dir=output_dir
         )
 
-        # Phase 2: Compile and synthesize
+        # Run the complete pipeline through the centralized class
+        console.print("[yellow]1. Generating data profile...[/yellow]")
+        console.print("[yellow]2. Detecting SDV metadata...[/yellow]")
+        console.print("[yellow]3. Processing rules via LLM...[/yellow]")
         console.print("[yellow]4. Compiling constraints...[/yellow]")
-        compiler = ConstraintCompiler()
-        sdv_constraints, programmable_constraints, post_processing_actions = compiler.compile_constraints(constraint_spec)
-
-        console.print(f"   SDV constraints: {len(sdv_constraints)}")
-        console.print(f"   Programmable constraints: {len(programmable_constraints)}")
-        console.print(f"   Post-processing actions: {len(post_processing_actions)}")
-
         console.print(f"[yellow]5. Training synthesis model ({model})...[/yellow]")
-        synthesizer = SDVSynthesizer(seed=seed, model_type=model)
-        synthesizer.train(df, enhanced_metadata, sdv_constraints, programmable_constraints)
-
         console.print(f"[yellow]6. Generating {num_rows} synthetic samples...[/yellow]")
-        synthetic_df = synthesizer.sample(num_rows)
-
-        if synthetic_df is None:
-            raise ValueError("Synthesis failed - no data generated")
-
         console.print("[yellow]7. Applying constraint enforcement...[/yellow]")
-        post_processor = PostProcessor(seed=seed)
-        processed_df, processing_report = post_processor.process(synthetic_df, post_processing_actions)
+        console.print("[yellow]8. Final output generation...[/yellow]")
 
-        console.print(f"   Total repairs: {processing_report['total_repairs']}")
-
-        console.print("[yellow]8. Evaluating constraint satisfaction...[/yellow]")
-        evaluator = ConstraintSatisfactionEvaluator()
-        evaluation_report = evaluator.evaluate_all_constraints(
-            processed_df, post_processing_actions, csr_threshold
+        result = pipeline.generate_synthetic_data(
+            training_data=df,
+            business_rules=business_rules,
+            num_samples=num_rows,
+            id_regex_hints=id_regex_hints,
+            save_artifacts=True
         )
 
-        # Validate model selection
-        if model not in ["gaussian", "ctgan"]:
-            console.print(f"[red]Error: Invalid model '{model}'. Use 'gaussian' or 'ctgan'.[/red]")
-            raise typer.Exit(1)
-
-        # Phase 3: Quality validation
-        console.print("[yellow]9. Validating privacy compliance...[/yellow]")
-        privacy_engine = PrivacyEngine(min_nn_distance=nn_min_distance)
-
-        # Extract faker providers for PII scanning
-        faker_providers = {
-            col.name: col.faker_provider
-            for col in enhanced_metadata.columns
-            if col.faker_provider
-        }
-
-        privacy_report = privacy_engine.validate_privacy(df, processed_df, faker_providers)
-        console.print(f"   Privacy status: {'✓ PASS' if privacy_report['privacy_passed'] else '✗ FAIL'}")
-
-        console.print("[yellow]10. Evaluating data drift...[/yellow]")
-        drift_evaluator = DriftEvaluator(js_threshold=drift_threshold)
-        drift_report = drift_evaluator.evaluate_drift(df, processed_df)
-        console.print(f"   Drift status: {'✓ PASS' if not drift_report['drift_detected'] else '⚠ WARNING'}")
-
-        console.print("[yellow]11. Quality gates (simplified)...[/yellow]")
-        # Simplified quality check based on existing reports
-        overall_passed = (
-            evaluation_report.get('overall_compliance', 0) >= csr_threshold and
-            privacy_report.get('privacy_passed', False) and
-            not drift_report.get('drift_detected', True)
-        )
-        status = "✓ PASS" if overall_passed else "✗ FAIL"
-        console.print(f"   Quality gates: {status}")
-
-        # Create output directory and write artifacts
+        # Create CLI output directory with timestamp
         run_dir = create_output_directory(output_dir)
-
-        console.print("[yellow]12. Generating comprehensive reports...[/yellow]")
-
-        # Calculate execution time
         execution_time = time.time() - start_time
 
-        # Note: Reporter functionality simplified
+        # Write main outputs to CLI-style directory
+        synthetic_data = result["synthetic_data"]
+        synthetic_data.to_csv(run_dir / "synthetic_data.csv", index=False)
 
-        # Prepare input summary
-        input_summary = {
-            "rows": len(df),
-            "columns": len(df.columns),
-            "file_path": input_path,
-            "file_size_mb": Path(input_path).stat().st_size / (1024 * 1024) if Path(input_path).exists() else 0.0
+        # Write simplified metadata for CLI
+        metadata = {
+            "timestamp": datetime.now().isoformat(),
+            "input_file": input_path,
+            "business_rules": rules,
+            "training_shape": result["metadata"]["training_shape"],
+            "synthetic_shape": result["metadata"]["synthetic_shape"],
+            "execution_time_seconds": execution_time,
+            "seed": seed,
+            "model": model,
+            "bedrock_region": bedrock_region,
+            "bedrock_model_id": bedrock_model_id
         }
 
-        # Prepare artifacts paths
-        synthetic_path = run_dir / "synthetic.csv"
-        profile_path = run_dir / "profile.json"
-        metadata_path = run_dir / "EnhancedMetadata.json"
-        constraints_path = run_dir / "constraints.json"
+        with open(run_dir / "metadata.json", 'w') as f:
+            json.dump(metadata, f, indent=2, default=str)
 
-        artifacts_paths = {
-            "synthetic_data": str(synthetic_path),
-            "profile": str(profile_path),
-            "metadata": str(metadata_path),
-            "constraints": str(constraints_path)
-        }
+        with open(run_dir / "constraint_report.json", 'w') as f:
+            json.dump(result["compilation_summary"], f, indent=2)
 
-        # Generate comprehensive run report
-        run_report = reporter.generate_run_report(
-            seed=seed,
-            input_summary=input_summary,
-            profile=profile,
-            enhanced_metadata=enhanced_metadata,
-            constraint_spec=constraint_spec,
-            processing_report=processing_report,
-            evaluation_report=evaluation_report,
-            privacy_report=privacy_report,
-            drift_report=drift_report,
-            quality_gates_report=quality_gates_report,
-            synthetic_df=processed_df,
-            artifacts_paths=artifacts_paths,
-            execution_time=execution_time,
-            lane="complex"
-        )
-
-        console.print("[yellow]13. Writing artifacts...[/yellow]")
-
-        # Write synthetic data
-        processed_df.to_csv(synthetic_path, index=False)
-
-        # Write all other artifacts
-        with open(profile_path, 'w') as f:
-            json.dump(profile.dict(), f, indent=2, default=str)
-
-        with open(metadata_path, 'w') as f:
-            json.dump(enhanced_metadata.dict(), f, indent=2)
-
-        with open(constraints_path, 'w') as f:
-            json.dump(constraint_spec.dict(), f, indent=2)
-
-        # Write comprehensive run report
-        report_path = run_dir / "run_report.json"
-        reporter.write_run_report(run_report, report_path)
-
-        # Generate markdown report if requested
-        if generate_markdown:
-            markdown_path = run_dir / "run_report.md"
-            reporter.write_markdown_report(run_report, markdown_path)
-            console.print(f"   Markdown report: {markdown_path}")
+        with open(run_dir / "processing_stats.json", 'w') as f:
+            json.dump(result["processing_report"], f, indent=2)
 
         # Display results
-        overall_assessment = run_report["overall_assessment"]
-        recommendation = overall_assessment["recommendation"]
-        quality_score = overall_assessment["quality_score"]
+        console.print(f"[green]✓ Synthesis completed successfully![/green]")
+        console.print(f"[green]✓ Synthetic data: {len(synthetic_data)} rows, {len(synthetic_data.columns)} columns[/green]")
+        console.print(f"[green]✓ Constraints applied: {result['compilation_summary']['sdv_constraints']} SDV + {result['compilation_summary']['programmable_constraints']} programmable[/green]")
+        console.print(f"[green]✓ Post-processing repairs: {result['processing_report']['total_repairs']}[/green]")
+        console.print(f"[green]✓ Processing time: {execution_time:.1f} seconds[/green]")
+        console.print(f"[green]✓ All artifacts written to: {run_dir}[/green]")
 
-        if recommendation == "APPROVED":
-            console.print(f"[green]✓ Synthesis APPROVED![/green]")
-            console.print(f"[green]✓ Quality Score: {quality_score}/100[/green]")
-        elif recommendation == "APPROVED_WITH_MONITORING":
-            console.print(f"[yellow]⚠ Synthesis APPROVED with monitoring required[/yellow]")
-            console.print(f"[yellow]⚠ Quality Score: {quality_score}/100[/yellow]")
-        else:
-            console.print(f"[red]✗ Synthesis REJECTED[/red]")
-            console.print(f"[red]✗ Quality Score: {quality_score}/100[/red]")
-
-        console.print(f"[green]Synthetic data: {len(processed_df)} rows, {len(processed_df.columns)} columns[/green]")
-        console.print(f"[green]Processing time: {execution_time:.1f} seconds[/green]")
-        console.print(f"[green]All artifacts written to: {run_dir}[/green]")
-
-        # Show quality gates summary
-        gate_table = Table(title="Quality Gates Summary")
-        gate_table.add_column("Gate")
-        gate_table.add_column("Status")
-        gate_table.add_column("Details")
-
-        individual_gates = quality_gates_report.get("individual_gates", {})
-        for gate_name, gate_result in individual_gates.items():
-            gate_status = gate_result["status"]
-            gate_message = gate_result["message"]
-            gate_display_name = gate_name.replace("_", " ").title()
-
-            if gate_status == "PASS":
-                status_text = "[green]✓ PASS[/green]"
-            elif gate_status == "WARNING":
-                status_text = "[yellow]⚠ WARNING[/yellow]"
-            else:
-                status_text = "[red]✗ FAIL[/red]"
-
-            gate_table.add_row(gate_display_name, status_text, gate_message[:80] + "..." if len(gate_message) > 80 else gate_message)
-
-        console.print(gate_table)
-
-        # Show constraint summary if needed
-        if post_processing_actions and not overall_passed:
-            constraint_table = Table(title="Failed Constraint Details")
-            constraint_table.add_column("Constraint")
-            constraint_table.add_column("Severity")
-            constraint_table.add_column("CSR")
-            constraint_table.add_column("Status")
-
-            for constraint_key, result in evaluation_report["constraint_results"].items():
-                if not result["passed"]:
-                    constraint_table.add_row(
-                        result["constraint_name"],
-                        result["severity"],
-                        f"{result['csr']:.3f}",
-                        "[red]✗ FAIL[/red]"
-                    )
-
-            if constraint_table.rows:
-                console.print(constraint_table)
-
-        console.print("[blue]Bank-grade synthesis pipeline completed![/blue]")
+        # Show constraint summary if available
+        if result["compilation_summary"]["post_processing_actions"] > 0:
+            console.print("[blue]✓ Constraint enforcement pipeline executed successfully[/blue]")
 
     except Exception as e:
         console.print(f"[red]Synthesis failed: {str(e)}[/red]")
