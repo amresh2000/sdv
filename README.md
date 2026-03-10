@@ -211,3 +211,4 @@ python -m src.sdv_pipeline.cli check
 - CSV must have a header row
 - Column names should use underscores, not spaces
 - Date columns should be ISO format (`YYYY-MM-DD`)
+# sdv
