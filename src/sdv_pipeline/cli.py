@@ -129,7 +129,7 @@ def dry_run(
     max_llm_samples_per_col: int = typer.Option(5, help="Max samples per column for LLM"),
     bedrock_region: str = typer.Option("us-east-1", help="AWS Bedrock region"),
     bedrock_model_id: str = typer.Option(
-        "us.anthropic.claude-3-5-sonnet-20241022-v2:0", help="Bedrock model ID"
+        "global.anthropic.claude-sonnet-4-5-20250929-v1:0", help="Bedrock model ID"
     ),
     id_regex_hints: str = typer.Option("", help="Optional ID regex hints"),
 ):
@@ -231,7 +231,7 @@ def run(
     max_llm_samples_per_col: int = typer.Option(5, help="Max samples per column for LLM"),
     bedrock_region: str = typer.Option("us-east-1", help="AWS Bedrock region"),
     bedrock_model_id: str = typer.Option(
-        "us.anthropic.claude-3-5-sonnet-20241022-v2:0", help="Bedrock model ID"
+        "global.anthropic.claude-sonnet-4-5-20250929-v1:0", help="Bedrock model ID"
     ),
     model: str = typer.Option("gaussian", help="Synthesis model: gaussian|ctgan"),
     interactive: bool = typer.Option(False, help="Allow tiny clarifications if LLM confidence low"),

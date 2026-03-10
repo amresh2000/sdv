@@ -1,0 +1,17 @@
+1. trade_id must match the pattern EQS-[0-9]{8} (e.g. EQS-00000001)
+2. effective_date must be greater than or equal to trade_date
+3. maturity_date must be greater than effective_date
+4. maturity_date must be within 3 years of effective_date
+5. maturity_date must be at least 90 days after effective_date
+6. underlying_type must be one of: Single-Name, Index, Basket
+7. When underlying_type is Index, underlying_id must be one of: SPX, SX5E, UKX, NKY, HSI, DAX, CAC
+8. When underlying_type is Single-Name, underlying_id must match the pattern [A-Z]{1,5} (stock ticker)
+9. When underlying_type is Index, dividend_treatment must be Excluded
+10. When underlying_type is Basket, dividend_treatment must be Excluded
+11. dividend_treatment must be one of: Pass-Through, Excluded
+12. equity_leg_direction must be one of: Long, Short
+13. notional_amount must be between 500000 and 200000000 inclusive
+14. currency must be one of: USD, EUR, GBP
+15. reset_frequency must be one of: Monthly, Quarterly, Annual
+16. funding_rate_index must be one of: SOFR, EURIBOR, SONIA
+17. status must be one of: LIVE, MATURED, TERMINATED

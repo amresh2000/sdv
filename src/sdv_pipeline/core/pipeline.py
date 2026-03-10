@@ -13,11 +13,11 @@ from sdv.metadata import Metadata
 from sdv.single_table import GaussianCopulaSynthesizer
 
 # Pipeline components
-from .profiler import DataProfiler
-from .llm_interface import BedrockLLMInterface
-from .compiler import ConstraintCompiler
-from .post_processor import PostProcessor
-from .constraint_factory import ProgrammableConstraintFactory
+from .profiling.profiler import DataProfiler
+from .profiling.llm_interface import BedrockLLMInterface
+from .constraints.compiler import ConstraintCompiler
+from .enforcement.post_processor import PostProcessor
+from .constraints.factory import ProgrammableConstraintFactory
 from ..models.profile import DataProfile
 from ..models.metadata import EnhancedMetadata
 from ..models.constraints import ConstraintSpec
@@ -29,7 +29,7 @@ class SyntheticDataPipeline:
     def __init__(
         self,
         region: str = "us-east-1",
-        model_id: str = "us.anthropic.claude-3-5-sonnet-20241022-v2:0",
+        model_id: str = "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
         seed: int = 42,
         artifacts_dir: str = "pipeline_artifacts"
     ):

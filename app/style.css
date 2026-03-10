@@ -1,0 +1,95 @@
+/* Hide Streamlit chrome */
+#MainMenu { visibility: hidden; }
+footer { visibility: hidden; }
+header { visibility: hidden; }
+
+/* Metric cards */
+.metric-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 20px 24px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.06), 0 1px 2px rgba(0,0,0,0.04);
+    margin-bottom: 8px;
+}
+.metric-value {
+    font-size: 1.75rem;
+    font-weight: 700;
+    color: #1e293b;
+    line-height: 1.2;
+}
+.metric-label {
+    font-size: 0.8rem;
+    color: #64748b;
+    margin-top: 4px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    font-weight: 500;
+}
+
+/* Stage rows */
+.stage-row {
+    display: flex;
+    align-items: center;
+    padding: 10px 16px;
+    border-radius: 8px;
+    margin-bottom: 6px;
+    border-left: 4px solid transparent;
+    background: #f8fafc;
+    font-size: 0.9rem;
+}
+.stage-row.stage-done {
+    border-left-color: #22c55e;
+    background: #f0fdf4;
+    color: #15803d;
+}
+.stage-row.stage-active {
+    border-left-color: #1a56db;
+    background: #eff6ff;
+    color: #1e40af;
+    font-weight: 600;
+}
+.stage-row.stage-pending {
+    border-left-color: #cbd5e1;
+    color: #94a3b8;
+}
+.stage-icon {
+    width: 20px;
+    display: inline-block;
+    font-size: 1rem;
+    margin-right: 10px;
+}
+.stage-name {
+    flex: 1;
+}
+
+/* Sidebar step circles */
+.step-circle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    font-weight: 700;
+    font-size: 0.85rem;
+    margin-right: 8px;
+}
+.step-circle.active {
+    background: #1a56db;
+    color: #ffffff;
+}
+.step-circle.done {
+    background: #22c55e;
+    color: #ffffff;
+}
+.step-circle.pending {
+    background: #e2e8f0;
+    color: #94a3b8;
+}
+.step-label {
+    font-size: 0.875rem;
+}
+.step-label.active { font-weight: 600; color: #1e293b; }
+.step-label.done { color: #22c55e; }
+.step-label.pending { color: #94a3b8; }

@@ -9,11 +9,11 @@ import json
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
-from sdv_pipeline.core.profiler import DataProfiler
-from sdv_pipeline.core.llm_interface import BedrockLLMInterface
-from sdv_pipeline.core.compiler import ConstraintCompiler
-from sdv_pipeline.core.post_processor import PostProcessor
-from sdv_pipeline.core.evaluator import ConstraintSatisfactionEvaluator
+from sdv_pipeline.core.profiling.profiler import DataProfiler
+from sdv_pipeline.core.profiling.llm_interface import BedrockLLMInterface
+from sdv_pipeline.core.constraints.compiler import ConstraintCompiler
+from sdv_pipeline.core.enforcement.post_processor import PostProcessor
+from sdv_pipeline.core.shared.evaluator import ConstraintSatisfactionEvaluator
 
 def run_llm_swap_test():
     """Run complete LLM-integrated FX swap test."""
@@ -56,10 +56,10 @@ def run_llm_swap_test():
             llm = BedrockLLMInterface(
                 interactive=False,  # Non-interactive for testing
                 region="us-east-1",
-                model_id="us.anthropic.claude-3-5-sonnet-20241022-v2:0"
+                model_id="global.anthropic.claude-sonnet-4-5-20250929-v1:0"
             )
             print("   ✓ LLM interface initialized")
-            print("   ✓ Using Claude 3.5 Sonnet")
+            print("   ✓ Using Claude Sonnet 4.5")
         except Exception as e:
             print(f"   ❌ LLM initialization failed: {e}")
             print("   💡 Check AWS credentials and region")

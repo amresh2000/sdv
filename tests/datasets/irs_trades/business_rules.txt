@@ -1,0 +1,20 @@
+1. trade_id must match the pattern IRS-[0-9]{8} (e.g. IRS-00000001)
+2. counterparty_id must match the pattern CTR-[0-9]{6} (e.g. CTR-000001)
+3. effective_date must be greater than or equal to trade_date
+4. maturity_date must be greater than effective_date
+5. tenor_years must be between 1 and 30 inclusive
+6. notional_amount must be between 1000000 and 500000000 inclusive
+7. fixed_rate must be between 0.001 and 0.08 inclusive (i.e. 0.1% to 8%)
+8. currency must be one of: USD, EUR, GBP, JPY, CAD
+9. floating_index must be one of: SOFR, EURIBOR, SONIA, TONA, CORRA
+10. When currency is USD, floating_index must be SOFR
+11. When currency is EUR, floating_index must be EURIBOR
+12. When currency is GBP, floating_index must be SONIA
+13. When currency is JPY, floating_index must be TONA
+14. When currency is CAD, floating_index must be CORRA
+15. When floating_index is SOFR, payment_frequency must be Semi-Annual
+16. payment_frequency must be one of: Monthly, Quarterly, Semi-Annual, Annual
+17. day_count_convention must be one of: ACT/360, ACT/365, 30/360
+18. direction must be one of: PAY, RECEIVE
+19. status must be one of: LIVE, MATURED, CANCELLED, NOVATED
+20. booking_entity must be one of: CACIB-NY, CACIB-LDN, CACIB-PAR

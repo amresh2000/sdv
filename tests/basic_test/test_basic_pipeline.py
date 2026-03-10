@@ -10,13 +10,13 @@ import os
 # Add src to path
 sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
-from sdv_pipeline.core.profiler import DataProfiler
-from sdv_pipeline.core.llm_interface import BedrockLLMInterface
-from sdv_pipeline.core.compiler import ConstraintCompiler
-from sdv_pipeline.core.synthesizer import SDVSynthesizer
-from sdv_pipeline.core.post_processor import PostProcessor
-from sdv_pipeline.core.evaluator import ConstraintSatisfactionEvaluator
-from sdv_pipeline.core.logging_config import setup_logging
+from sdv_pipeline.core.profiling.profiler import DataProfiler
+from sdv_pipeline.core.profiling.llm_interface import BedrockLLMInterface
+from sdv_pipeline.core.constraints.compiler import ConstraintCompiler
+from sdv_pipeline.core.shared.synthesizer import SDVSynthesizer
+from sdv_pipeline.core.enforcement.post_processor import PostProcessor
+from sdv_pipeline.core.shared.evaluator import ConstraintSatisfactionEvaluator
+from sdv_pipeline.core.shared.logging_config import setup_logging
 from sdv_pipeline.models.constraints import ConstraintSpec, Constraint
 
 

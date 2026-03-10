@@ -1,0 +1,13 @@
+1. claim_id must match the pattern CLM-[0-9]{8} (e.g. CLM-00000001)
+2. claim_type must be one of: Auto, Property, Medical, Liability, Life
+3. status must be one of: Open, Under Review, Approved, Rejected, Settled
+4. incident_date must be less than or equal to claim_date
+5. When status is Settled, settlement_date must be greater than claim_date
+6. policy_limit must be greater than or equal to 10000
+7. deductible must be one of: 500, 1000, 2500, 5000
+8. claim_amount must be greater than or equal to deductible
+9. approved_amount must be less than or equal to claim_amount
+10. approved_amount must be less than or equal to (policy_limit minus deductible)
+11. fraud_score must be between 0.0 and 1.0 inclusive
+12. days_to_settle must be greater than or equal to 0 when not null
+13. When status is Open or Under Review, approved_amount must be 0

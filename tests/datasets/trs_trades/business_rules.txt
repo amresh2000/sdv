@@ -1,0 +1,14 @@
+1. trade_id must match the pattern TRS-[0-9]{8} (e.g. TRS-00000001)
+2. effective_date must be greater than or equal to trade_date
+3. maturity_date must be greater than effective_date
+4. maturity_date must be within 5 years of effective_date
+5. return_leg_payer must not equal funding_leg_payer
+6. reference_asset_type must be one of: Bond, Loan, Index
+7. When reference_asset_type is Index, reference_asset_id must match the pattern IDX-[A-Z]{3,6}
+8. trs_spread_bps must be between -50 and 200 inclusive
+9. notional_amount must be between 5000000 and 1000000000 inclusive
+10. currency must be one of: USD, EUR, GBP
+11. funding_rate_index must be one of: SOFR, EURIBOR, SONIA
+12. reset_frequency must be one of: Monthly, Quarterly
+13. initial_price must be between 50 and 150 inclusive
+14. status must be one of: LIVE, MATURED, TERMINATED

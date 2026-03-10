@@ -1,0 +1,10 @@
+1. customer_id must match the pattern CA-[0-9]{7} (e.g. CA-0000001)
+2. account_type must be one of: Savings, Checking, Premium, Business
+3. account_status must be one of: Active, Dormant, Closed, Suspended
+4. balance must be greater than or equal to 0
+5. credit_score must be between 300 and 850 inclusive
+6. age must be between 18 and 90 inclusive
+7. num_products must be between 1 and 8 inclusive
+8. months_tenure must be between 1 and 360 inclusive
+9. country must be one of: USA, GBR, FRA, DEU, ESP, ITA, NLD
+10. When account_type is Premium, credit_score must be at least 700
